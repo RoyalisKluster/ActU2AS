@@ -46,6 +46,7 @@ services:
       DB_USER: postgres
       DB_USERNAME: postgres
       DB_PASSWORD: 123456
+      ENVIROMENT: ${ENVIROMENT}
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +61,7 @@ services:
     container_name: servicio-producto
     environment:
       DATABASE_URL: sqlite:///./producto.db
+      ENVIROMENT: ${ENVIROMENT}
     networks:
       - microservices-network
     restart: unless-stopped
@@ -74,6 +76,7 @@ services:
       DATABASE_URL: mongodb://mongo:27017/factura
       CLIENTE_SERVICE_URL: http://servicio-cliente:3001/api/clientes
       PRODUCTO_SERVICE_URL: http://servicio-producto:3002/api/productos
+      ENVIROMENT: ${ENVIROMENT}
     depends_on:
       mongo:
         condition: service_healthy
@@ -93,14 +96,17 @@ services:
     ports:
       - "3000:3000"
     environment:
-      SERVICIO_CLIENTE_URL: http://servicio-cliente:3001
-      SERVICIO_PRODUCTO_URL: http://servicio-producto:3002
-      SERVICIO_FACTURA_URL: http://servicio-factura:3003
+      SERVER_PORT: 3000
+      CLIENTE_SERVICE_URL: http://servicio-cliente:3001
+      PRODUCTO_SERVICE_URL: http://servicio-producto:3002
+      FACTURA_SERVICE_URL: http://servicio-factura:3003
+      ENVIROMENT: ${ENVIROMENT}
     depends_on:
       - servicio-cliente
       - servicio-producto
       - servicio-factura
     networks:
+      - microservices-network
     restart: unless-stopped
 
 volumes:
