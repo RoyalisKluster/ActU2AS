@@ -1,0 +1,190 @@
+<header class="topbar">
+  <a class="brand" href="#" (click)="$event.preventDefault(); navigate('inicio')">
+    <span class="brand-icon" aria-hidden="true">⌁</span>
+    <h1>Servicio de facturación</h1>
+  </a>
+
+  <nav class="navigation" aria-label="Navegación principal">
+    <button [class.active]="section === 'inicio'" (click)="navigate('inicio')">Inicio</button>
+    <button [class.active]="section === 'clientes'" (click)="navigate('clientes')">Clientes</button>
+    <button [class.active]="section === 'productos'" (click)="navigate('productos')">Productos</button>
+    <button [class.active]="section === 'facturas'" (click)="navigate('facturas')">Facturas</button>
+  </nav>
+
+  <div class="service-search">
+    <label class="search-input">
+      <span aria-hidden="true">⌕</span>
+      <input
+        name="serviceSearch"
+        [(ngModel)]="searchQuery"
+        (focus)="searchOpen = true"
+        (ngModelChange)="searchOpen = true"
+        autocomplete="off"
+        placeholder="Buscar función o servicio"
+        aria-label="Buscar función o servicio"
+      >
+      @if (searchQuery) {
+        <button type="button" class="clear-search" aria-label="Limpiar búsqueda" (click)="searchQuery = ''; searchOpen = false">×</button>
+      }
+    </label>
+    @if (searchOpen && searchQuery.trim()) {
+      <div class="search-results">
+        @for (option of filteredServiceActions; track option.action) {
+          <button type="button" class="search-result" (click)="runSearchAction(option.action)">
+            <span class="result-icon">↗</span>
+            <span><strong>{{ option.label }}</strong><small>{{ option.description }}</small></span>
+          </button>
+        } @empty {
+          <p class="search-empty">No se encontraron funciones para “{{ searchQuery }}”.</p>
+        }
+      </div>
+    }
+  </div>
+</header>
+
+<main class="main-content">
+  @if (notice) {
+    <div class="notice" [class.notice-error]="notice.kind === 'error'" role="status" aria-live="polite">
+      <span>{{ notice.kind === 'success' ? '✓' : '!' }}</span>{{ notice.text }}
+      <button type="button" aria-label="Cerrar mensaje" (click)="notice = null">×</button>
+    </div>
+  }
+
+  @if (section === 'inicio') {
+    <section class="page-section">
+      <div class="welcome-banner">
+        <div><span class="banner-kicker">RESUMEN</span><h2>Administra tu operación</h2><p>Accede rápidamente a clientes, productos y facturación.</p></div>
+        <span class="banner-symbol" aria-hidden="true">▤</span>
+      </div>
+      <div class="stats-grid">
+        <article class="stat-card"><span class="stat-icon aqua">♙</span><div><span>Clientes registrados</span><strong>{{ clients.length }}</strong></div><button (click)="navigate('clientes')" aria-label="Ver clientes">→</button></article>
+        <article class="stat-card"><span class="stat-icon aqua">◈</span><div><span>Productos en catálogo</span><strong>{{ products.length }}</strong></div><button (click)="navigate('productos')" aria-label="Ver productos">→</button></article>
+        <article class="stat-card"><span class="stat-icon aqua">▤</span><div><span>Facturas emitidas</span><strong>{{ invoices.length }}</strong></div><button (click)="navigate('facturas')" aria-label="Ver facturas">→</button></article>
+      </div>
+      <div class="content-card">
+        <div class="card-heading"><div><h2>Facturas recientes</h2><p>Últimos registros de facturación</p></div><button class="text-button" (click)="navigate('facturas')">Ver todas <span>→</span></button></div>
+        @if (invoices.length) {
+          <div class="table-wrap"><table><thead><tr><th>N.º FACTURA</th><th>CLIENTE</th><th>FECHA</th><th>TOTAL</th><th></th></tr></thead><tbody>
+            @for (invoice of invoices.slice(0, 5); track invoice.codigo) {
+              <tr><td class="code-cell">#{{ invoice.codigo }}</td><td>{{ clientName(invoice.cod_cliente) }}</td><td>{{ invoice.fecha | date:'mediumDate' }}</td><td class="amount">{{ invoice.total_a_pagar | currency:'USD':'symbol':'1.2-2' }}</td><td><button class="icon-button" (click)="viewInvoice(invoice.codigo)" aria-label="Ver detalle">→</button></td></tr>
+            }
+          </tbody></table></div>
+        } @else {
+          <div class="empty-state"><span>▤</span><strong>Aún no hay facturas</strong><p>Las facturas emitidas aparecerán en esta lista.</p><button class="button button-primary" (click)="openNewInvoice()">Crear factura</button></div>
+        }
+      </div>
+    </section>
+  }
+
+  @if (section === 'clientes') {
+    <section class="page-section">
+      @if (clientScreen === 'list') {
+        <div class="section-intro"><div><span class="eyebrow">DIRECTORIO</span><h2>Clientes</h2><p>Consulta y administra la información de tus clientes.</p></div><button class="button button-primary" (click)="openNewClient()">+ Registrar cliente</button></div>
+        <div class="content-card list-card">
+          <div class="list-toolbar"><span class="count-pill">{{ clients.length }} registros</span><label class="search-box"><span>⌕</span><input name="clientSearch" [(ngModel)]="clientSearch" placeholder="Buscar por nombre, teléfono o código"></label></div>
+          @if (filteredClients.length) {
+            <div class="table-wrap"><table><thead><tr><th>CLIENTE</th><th>DIRECCIÓN</th><th>TELÉFONO</th><th>ACCIÓN</th></tr></thead><tbody>
+              @for (client of filteredClients; track client.codigo) {
+                <tr><td><span class="person-cell"><span class="mini-avatar">{{ client.nombre.slice(0, 1).toUpperCase() }}</span><span><strong>{{ client.nombre }}</strong><small>#{{ client.codigo }}</small></span></span></td><td>{{ client.direccion }}</td><td>{{ client.telefono }}</td><td><button class="icon-button" (click)="editClient(client)" aria-label="Editar cliente">✎</button></td></tr>
+              }
+            </tbody></table></div>
+          } @else {
+            <div class="empty-state compact"><span>♙</span><strong>No hay clientes para mostrar</strong><p>Registra un cliente o cambia la búsqueda.</p></div>
+          }
+        </div>
+      } @else {
+        <div class="section-intro form-intro"><div><button class="back-button" (click)="cancelClientEdit()">← Volver a clientes</button><h2>{{ editingClientCode === null ? 'Registrar cliente' : 'Editar cliente' }}</h2><p>{{ editingClientCode === null ? 'Ingresa los datos del nuevo cliente.' : 'Actualiza la información del cliente seleccionado.' }}</p></div></div>
+        <form class="content-card form-page-card" (ngSubmit)="saveClient()">
+          <div class="card-heading"><div><h3>Información del cliente</h3><p>Todos los campos son obligatorios.</p></div></div>
+          <label>Nombre completo<input name="clientName" [(ngModel)]="clientDraft.nombre" required maxlength="120" placeholder="Ej. María González"></label>
+          <label>Dirección<input name="clientAddress" [(ngModel)]="clientDraft.direccion" required maxlength="200" placeholder="Calle, número, ciudad"></label>
+          <label>Teléfono<input name="clientPhone" [(ngModel)]="clientDraft.telefono" required maxlength="30" type="tel" placeholder="Ej. 555 123 4567"></label>
+          <div class="form-actions"><button class="button button-primary" type="submit">{{ editingClientCode === null ? 'Registrar cliente' : 'Guardar cambios' }}</button><button class="button button-quiet" type="button" (click)="cancelClientEdit()">Cancelar</button></div>
+        </form>
+      }
+    </section>
+  }
+
+  @if (section === 'productos') {
+    <section class="page-section">
+      @if (productScreen === 'list') {
+        <div class="section-intro"><div><span class="eyebrow">CATÁLOGO</span><h2>Productos</h2><p>Consulta existencias, precios y detalles del catálogo.</p></div><button class="button button-primary" (click)="openNewProduct()">+ Registrar producto</button></div>
+        <div class="content-card list-card">
+          <div class="list-toolbar"><span class="count-pill">{{ products.length }} productos</span><label class="search-box"><span>⌕</span><input name="productSearch" [(ngModel)]="productSearch" placeholder="Buscar por nombre o descripción"></label></div>
+          @if (filteredProducts.length) {
+            <div class="table-wrap"><table><thead><tr><th>PRODUCTO</th><th>PRECIO</th><th>EXISTENCIAS</th><th>ACCIONES</th></tr></thead><tbody>
+              @for (product of filteredProducts; track product.codigo) {
+                <tr><td><span class="product-cell"><strong>{{ product.nombre }}</strong><small>{{ product.descripcion }}</small></span></td><td class="amount">{{ product.precio | currency:'USD':'symbol':'1.2-2' }}</td><td><span class="stock-pill" [class.stock-low]="product.stock < 5">{{ product.stock }} uds.</span></td><td class="action-cell"><button class="icon-button" (click)="editProduct(product)" aria-label="Editar producto">✎</button><button class="icon-button danger-action" (click)="deleteProduct(product)" aria-label="Eliminar producto">×</button></td></tr>
+              }
+            </tbody></table></div>
+          } @else {
+            <div class="empty-state compact"><span>◈</span><strong>No hay productos para mostrar</strong><p>Registra un producto o cambia la búsqueda.</p></div>
+          }
+        </div>
+      } @else {
+        <div class="section-intro form-intro"><div><button class="back-button" (click)="cancelProductEdit()">← Volver a productos</button><h2>{{ editingProductCode === null ? 'Registrar producto' : 'Editar producto' }}</h2><p>{{ editingProductCode === null ? 'Completa los datos para agregarlo al catálogo.' : 'Actualiza la información del producto seleccionado.' }}</p></div></div>
+        <form class="content-card form-page-card" (ngSubmit)="saveProduct()">
+          <div class="card-heading"><div><h3>Información del producto</h3><p>El nombre admite hasta 20 caracteres.</p></div></div>
+          <label>Nombre<input name="productName" [(ngModel)]="productDraft.nombre" required maxlength="20" placeholder="Nombre del producto"></label>
+          <label>Descripción<textarea name="productDescription" [(ngModel)]="productDraft.descripcion" required rows="3" placeholder="Describe el producto"></textarea></label>
+          <div class="form-row"><label>Precio<input name="productPrice" [(ngModel)]="productDraft.precio" required type="number" min="0" step="0.01"></label><label>Existencias<input name="productStock" [(ngModel)]="productDraft.stock" required type="number" min="0" step="1"></label></div>
+          <div class="form-actions"><button class="button button-primary" type="submit">{{ editingProductCode === null ? 'Registrar producto' : 'Guardar cambios' }}</button><button class="button button-quiet" type="button" (click)="cancelProductEdit()">Cancelar</button></div>
+        </form>
+      }
+    </section>
+  }
+
+  @if (section === 'facturas') {
+    <section class="page-section">
+      @if (invoiceScreen === 'detail' && selectedInvoice) {
+        <div class="section-intro form-intro"><div><button class="back-button" (click)="backToInvoices()">← Volver a facturas</button><h2>Factura #{{ selectedInvoice.codigo }}</h2><p>Detalle de la factura para {{ clientName(selectedInvoice.cod_cliente) }}.</p></div></div>
+        <div class="content-card invoice-detail">
+          <div class="invoice-summary"><div><span>CLIENTE</span><strong>{{ clientName(selectedInvoice.cod_cliente) }}</strong></div><div><span>FECHA</span><strong>{{ selectedInvoice.fecha | date:'longDate' }}</strong></div><div><span>SUBTOTAL</span><strong>{{ selectedInvoice.total | currency:'USD':'symbol':'1.2-2' }}</strong></div><div><span>TOTAL A PAGAR</span><strong class="grand-total">{{ selectedInvoice.total_a_pagar | currency:'USD':'symbol':'1.2-2' }}</strong></div></div>
+          <div class="table-wrap"><table><thead><tr><th>PRODUCTO</th><th>CANTIDAD</th><th>SUBTOTAL</th></tr></thead><tbody>
+            @for (detail of selectedInvoice.detalles_factura ?? []; track detail.codigo) {
+              <tr><td>{{ productName(detail.cod_producto) }}</td><td>{{ detail.cantidad }}</td><td class="amount">{{ detailSubtotal(detail) | currency:'USD':'symbol':'1.2-2' }}</td></tr>
+            } @empty { <tr><td colspan="3" class="empty-table">Esta factura no tiene productos registrados.</td></tr> }
+          </tbody></table></div>
+          <div class="invoice-adjustments"><span>Descuento: {{ selectedInvoice.descuento | currency:'USD':'symbol':'1.2-2' }}</span><span>IVA: {{ selectedInvoice.iva | currency:'USD':'symbol':'1.2-2' }}</span></div>
+        </div>
+      } @else if (invoiceScreen === 'form') {
+        <div class="section-intro form-intro"><div><button class="back-button" (click)="backToInvoices()">← Volver a facturas</button><h2>Nueva factura</h2><p>Selecciona un cliente y agrega los productos a facturar.</p></div></div>
+        <form class="content-card invoice-form" (ngSubmit)="createInvoice()">
+          <div class="card-heading"><div><h3>Datos de facturación</h3><p>Completa los datos para generar la factura.</p></div></div>
+          <div class="form-row"><label>Número de factura<input name="invoiceCode" [(ngModel)]="invoiceCode" required inputmode="numeric" placeholder="Ej. 1001"></label><label>Fecha<input name="invoiceDate" [(ngModel)]="invoiceDate" required type="date"></label></div>
+          <label>Cliente<select name="invoiceClient" [(ngModel)]="invoiceClientCode" required><option [ngValue]="0" disabled>Selecciona un cliente</option>@for (client of clients; track client.codigo) { <option [ngValue]="client.codigo">{{ client.nombre }} · #{{ client.codigo }}</option> }</select></label>
+          <div class="card-divider"></div>
+          <div class="card-heading item-heading"><div><h3>Productos</h3><p>Agrega los productos y define sus cantidades.</p></div></div>
+          <div class="add-item-row"><label>Producto<select name="invoiceProduct" [(ngModel)]="selectedProductCode"><option [ngValue]="0">Selecciona un producto</option>@for (product of products; track product.codigo) { <option [ngValue]="product.codigo" [disabled]="product.stock < 1">{{ product.nombre }} · {{ product.precio | currency:'USD':'symbol':'1.2-2' }} ({{ product.stock }} disp.)</option> }</select></label><label class="quantity-field">Cant.<input name="invoiceQuantity" [(ngModel)]="selectedQuantity" type="number" min="1" step="1"></label><button type="button" class="button button-secondary add-button" (click)="addInvoiceItem()">+ Agregar</button></div>
+          @if (invoiceItems.length) {
+            <div class="table-wrap item-table"><table><thead><tr><th>PRODUCTO</th><th>CANT.</th><th>PRECIO</th><th>IMPORTE</th><th></th></tr></thead><tbody>
+              @for (item of invoiceItems; track item.producto.codigo) {
+                <tr><td><strong>{{ item.producto.nombre }}</strong></td><td>{{ item.cantidad }}</td><td>{{ item.producto.precio | currency:'USD':'symbol':'1.2-2' }}</td><td class="amount">{{ item.producto.precio * item.cantidad | currency:'USD':'symbol':'1.2-2' }}</td><td><button type="button" class="icon-button danger-action" (click)="removeInvoiceItem(item.producto.codigo)" aria-label="Quitar producto">×</button></td></tr>
+              }
+            </tbody></table></div>
+          } @else { <div class="empty-items">Aún no agregas productos a esta factura.</div> }
+          <div class="form-row adjust-row"><label>Descuento<input name="invoiceDiscount" [(ngModel)]="invoiceDiscount" type="number" min="0" step="0.01"></label><label>IVA<input name="invoiceTax" [(ngModel)]="invoiceTax" type="number" min="0" step="0.01"></label></div>
+          <div class="totals-box"><div><span>Subtotal</span><strong>{{ invoiceSubtotal | currency:'USD':'symbol':'1.2-2' }}</strong></div><div><span>Descuento</span><strong>− {{ invoiceDiscount | currency:'USD':'symbol':'1.2-2' }}</strong></div><div><span>IVA</span><strong>+ {{ invoiceTax | currency:'USD':'symbol':'1.2-2' }}</strong></div><div class="total-line"><span>Total a pagar</span><strong>{{ invoiceTotal | currency:'USD':'symbol':'1.2-2' }}</strong></div></div>
+          <button class="button button-primary" type="submit" [disabled]="!clients.length || !products.length">Crear factura</button>
+          @if (!clients.length || !products.length) { <p class="form-hint">Necesitas al menos un cliente y un producto para facturar.</p> }
+        </form>
+      } @else {
+        <div class="section-intro"><div><span class="eyebrow">REGISTROS</span><h2>Facturas</h2><p>Consulta las facturas emitidas y su detalle.</p></div><button class="button button-primary" (click)="openNewInvoice()">+ Crear factura</button></div>
+        <div class="content-card list-card">
+          <div class="list-toolbar"><span class="count-pill">{{ invoices.length }} facturas</span></div>
+          @if (invoices.length) {
+            <div class="table-wrap"><table><thead><tr><th>N.º FACTURA</th><th>CLIENTE</th><th>FECHA</th><th>PRODUCTOS</th><th>TOTAL</th><th>DETALLE</th></tr></thead><tbody>
+              @for (invoice of invoices; track invoice.codigo) {
+                <tr><td class="code-cell">#{{ invoice.codigo }}</td><td>{{ clientName(invoice.cod_cliente) }}</td><td>{{ invoice.fecha | date:'mediumDate' }}</td><td>{{ invoice.detalles_factura?.length ?? 0 }}</td><td class="amount">{{ invoice.total_a_pagar | currency:'USD':'symbol':'1.2-2' }}</td><td><button class="icon-button" (click)="viewInvoice(invoice.codigo)" aria-label="Consultar factura">→</button></td></tr>
+              }
+            </tbody></table></div>
+          } @else {
+            <div class="empty-state"><span>▤</span><strong>No hay facturas registradas</strong><p>Crea una factura para consultar sus detalles aquí.</p><button class="button button-primary" (click)="openNewInvoice()">Crear factura</button></div>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  <footer class="page-footer"><span>Servicio de facturación</span><span>Clientes · Productos · Facturas</span></footer>
+</main>

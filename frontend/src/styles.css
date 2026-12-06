@@ -1,0 +1,5 @@
+*{box-sizing:border-box}
+html{min-width:320px;min-height:100%;background:#f8fcfb}
+body{min-width:320px;min-height:100vh;margin:0;background:#f8fcfb;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #5594a4;outline-offset:2px}
