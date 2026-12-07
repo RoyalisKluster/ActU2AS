@@ -1,214 +1,161 @@
-# Arquitectura de Microservicios Segura y Contenerizada — `microservices_jimenez_molina`
+# Sistema de Gestión y Facturación — Microservicios
 
-Aplicación distribuida basada en **microservicios heterogéneos**, **API Gateway**, **aplicación web SPA**, **persistencia políglota (Database per Service)**, **Docker Compose** y **6 medidas de seguridad** integradas de extremo a extremo para la gestión de **Clientes, Productos y Facturas**.
-
----
-
-## Tabla de Contenidos
-1. [Arquitectura y Tecnologías](#arquitectura-y-tecnologías)
-2. [Estructura del Proyecto](#estructura-del-proyecto)
-3. [Requisitos Previos](#requisitos-previos)
-4. [Configuración de Variables de Entorno](#configuración-de-variables-de-entorno)
-5. [Despliegue con Docker Compose](#despliegue-con-docker-compose)
-6. [Carga Inicial de Datos de Prueba (Solo Primera Vez)](#carga-inicial-de-datos-de-prueba-solo-primera-vez)
-7. [Acceso a la Aplicación y Endpoints API](#acceso-a-la-aplicación-y-endpoints-api)
-8. [Medidas de Seguridad Implementadas (Paso 19)](#medidas-de-seguridad-implementadas-paso-19)
-9. [Pruebas de Verificación](#pruebas-de-verificación)
-10. [Comandos Útiles de Docker](#comandos-útiles-de-docker)
+Plataforma web y conjunto de servicios distribuidos para administrar **clientes**, **productos** y **facturación**, construida bajo una arquitectura de **microservicios con persistencia políglota**, enrutamiento centralizado mediante **API Gateway** y despliegue contenerizado con **Docker Compose**.
 
 ---
 
-## Arquitectura y Tecnologías
+## Descripción General
 
-Todos los contenedores se ejecutan sobre la red privada `microservices-network` (`driver: bridge`). Únicamente el **Frontend** (`:8080`) y el **API Gateway** (`:3000`) publican puertos al host; los microservicios y las bases de datos permanecen aislados dentro de la red privada.
+El sistema separa cada dominio de negocio en un microservicio independiente con su propia base de datos (*Database per Service*), comunicados a través de una red privada de contenedores y expuestos al cliente web mediante un único punto de entrada:
 
-| Componente | Tecnología y Versión | Base de Datos / Volumen | Puerto Interno | Expuesto al Host | Usuario Contenedor |
-|---|---|---|---|---|---|
-| **Frontend Web** (`frontend`) | Angular 22.3 + Nginx 1.27 Unprivileged | — | `8080` | `8080:8080` | `nginx` (`uid 101`) |
-| **API Gateway** (`api-gateway`) | Spring Boot 4.2.1 · Spring Cloud Gateway 2026 · Java 27 | — | `3000` | `3000:3000` | `appuser` (`uid 1001`) |
-| **Servicio Cliente** (`servicio-cliente`) | Bun 1 · Fastify 5.12 · Sequelize 6.37 | PostgreSQL 16 (`postgres_data`) | `3001` | No | `bun` (`uid 1000`) |
-| **Servicio Producto** (`servicio-producto`) | Python 3.12 · FastAPI · SQLAlchemy · Pydantic | SQLite 3 (`producto_data`) | `3002` | No | `appuser` (`uid 1001`) |
-| **Servicio Factura** (`servicio-factura`) | Node 26 · NestJS 12 · Prisma 8 | MongoDB 8 (`mongo_data`) | `3003` | No | `node` (`uid 1000`) |
+- **Directorio de Clientes (`servicio-cliente`):** registro, consulta, actualización y eliminación de clientes persistidos en **PostgreSQL**.
+- **Catálogo de Productos (`servicio-producto`):** administración de productos, precios y existencias persistidos en **SQLite**.
+- **Módulo de Facturación (`servicio-factura`):** emisión y consulta de facturas con gestión de detalles en **MongoDB**, validando en tiempo real la existencia de clientes y productos contra los otros microservicios para calcular subtotales y totales en el servidor.
+- **API Gateway (`api-gateway`):** punto único de entrada HTTP encargado de autenticación, autorización, limitación de solicitudes y enrutamiento hacia los servicios internos.
+- **Aplicación Web (`frontend`):** interfaz SPA en **Angular** servida por **Nginx**, que centraliza la operación diaria sobre clientes, productos y facturas.
 
-### Flujo de comunicación
+---
+
+## Arquitectura y Stack Tecnológico
+
 ```text
-[Navegador :8080] ──► [Frontend (Angular + Nginx)] ──(/api/**)──► [API Gateway :3000]
-                                                                        │
-                        ┌───────────────────────┬───────────────────────┴───────────────────────┐
-                        ▼ (Bearer JWT)          ▼ (Bearer JWT)                                  ▼ (Bearer JWT)
-             [servicio-cliente :3001]   [servicio-producto :3002]                    [servicio-factura :3003]
-                        │                       │                                     │    │              │
-                        ▼                       ▼                                     │    │ (JWT interno)│
-                [PostgreSQL 16]             [SQLite 3]                  [MongoDB 8] ◄─┘    └──────────────┘
+                        ┌──────────────────────────────────────────────────────┐
+                        │             Red privada: microservices-network        │
+                        │                                                      │
+[Navegador :8080] ────► │  [frontend] ──(/api/**)──► [api-gateway :3000]       │
+                        │  Angular 22 + Nginx        Spring Cloud Gateway      │
+                        │                                    │                 │
+                        │            ┌───────────────────────┼─────────────────┴──────────────┐
+                        │            ▼                       ▼                                ▼
+                        │  [servicio-cliente :3001]  [servicio-producto :3002]   [servicio-factura :3003]
+                        │  Bun · Fastify · Sequelize Python · FastAPI · SQLAlchemy Node · NestJS · Prisma
+                        │            │                       │                     │       │          │
+                        │            ▼                       ▼                     ▼       └──────────┘
+                        │     [PostgreSQL 16]           [SQLite 3]           [MongoDB 8]  (consultas internas)
+                        └──────────────────────────────────────────────────────┘
 ```
 
+| Servicio | Stack Tecnológico | Almacenamiento / Volumen | Puerto Interno | Puerto Host |
+|---|---|---|---|---|
+| `frontend` | Angular 22.3 · Nginx 1.27 (Unprivileged) | — | `8080` | `8080` |
+| `api-gateway` | Java 27 · Spring Boot 4.2.1 · Spring Cloud Gateway 2026 | — | `3000` | `3000` |
+| `servicio-cliente` | Bun 1 · Fastify 5.12 · Sequelize 6.37 | PostgreSQL 16 (`postgres_data`) | `3001` | Privado |
+| `servicio-producto` | Python 3.12 · FastAPI · SQLAlchemy · Pydantic | SQLite 3 (`producto_data`) | `3002` | Privado |
+| `servicio-factura` | Node.js 26 · NestJS 12 · Prisma 8 | MongoDB 8 (`mongo_data`) | `3003` | Privado |
+
 ---
 
-## Estructura del Proyecto
+## Estructura del Repositorio
 
 ```text
 microservices_jimenez_molina/
-├── api-gateway/           # Spring Cloud Gateway WebFlux (JWT, RBAC, Rate Limiting, enrutamiento)
-├── frontend/              # Aplicación web Angular 22 + Nginx Unprivileged (Login, CRUD, UI RBAC)
-├── servicio-cliente/      # Microservicio de Clientes (Bun + Fastify + Sequelize + PostgreSQL)
-├── servicio-producto/     # Microservicio de Productos (Python + FastAPI + SQLAlchemy + SQLite)
-├── servicio-factura/      # Microservicio de Facturas (NestJS + Prisma 8 + MongoDB)
-├── docker-compose.yml     # Orquestación endurecida de los 7 contenedores, volúmenes y red privada
-├── .env.example           # Plantilla de variables de entorno y secretos
-├── seed.mjs               # Script idempotente para cargar datos de prueba solo la primera vez
-└── README.md              # Documentación principal del proyecto
+├── api-gateway/           # Puerta de enlace, autenticación JWT, RBAC y Rate Limiting
+├── frontend/              # Aplicación web Angular y configuración de Nginx
+├── servicio-cliente/      # API REST de clientes sobre Bun + Fastify + PostgreSQL
+├── servicio-producto/     # API REST de productos sobre Python + FastAPI + SQLite
+├── servicio-factura/      # API REST de facturas y detalles sobre NestJS + Prisma + MongoDB
+├── docker-compose.yml     # Orquestación de contenedores, red privada y volúmenes
+├── .env.example           # Plantilla de variables de entorno
+├── seed.mjs               # Script de carga inicial única de datos de prueba
+└── README.md
 ```
 
 ---
 
-## Requisitos Previos
+## Puesta en Marcha
 
-- **Docker Desktop** (con soporte para `docker compose`)
-- **Node.js 20+** (opcional, únicamente para ejecutar `node seed.mjs`)
-- **Git**
+### Requisitos previos
+- **Docker** y **Docker Compose** (Docker Desktop en Windows/macOS o Docker Engine en Linux).
+- **Node.js 20+** *(opcional, para ejecutar el script de datos de prueba `seed.mjs`)*.
 
----
-
-## Configuración de Variables de Entorno
-
-El archivo `.env` **no está versionado en Git** (excluido por `.gitignore`). Antes de levantar los contenedores, crea tu `.env` a partir de la plantilla:
+### 1. Configurar variables de entorno
+Crea el archivo `.env` en la raíz del proyecto a partir de la plantilla incluida:
 
 ```bash
 cp .env.example .env
 ```
 
-Edita `.env` y asigna valores seguros a las variables obligatorias:
+Completa los valores en `.env` (este archivo está ignorado en `.gitignore` para evitar exponer credenciales):
 
-| Variable | Descripción | Ejemplo / Requisito |
-|---|---|---|
-| `ENVIRONMENT` | Entorno de ejecución (`production` o `development`) | `production` |
-| `POSTGRES_DB` | Nombre de la base de datos PostgreSQL | `cliente` |
-| `POSTGRES_USER` | Usuario de PostgreSQL | `cliente_app` |
-| `POSTGRES_PASSWORD` | Contraseña de PostgreSQL (obligatoria) | Clave robusta |
-| `PRODUCTO_DATABASE_URL` | Ruta de SQLite en el volumen persistente | `sqlite:///./data/producto.db` |
-| `MONGO_DB` | Nombre de la base de datos MongoDB | `factura` |
-| `JWT_SECRET` | Secreto compartido para firma `HS256` | **Mínimo 32 caracteres** |
-| `JWT_ISSUER` | Emisor esperado en el claim `iss` | `actu2as-api-gateway` |
-| `JWT_EXPIRATION_SECONDS` | Vigencia del token JWT en segundos | `3600` |
-| `AUTH_ADMIN_USER` / `AUTH_ADMIN_PASSWORD` | Credenciales del rol `ADMINISTRADOR` | Definidas en `.env` |
-| `AUTH_USER_USER` / `AUTH_USER_PASSWORD` | Credenciales del rol `USUARIO` | Definidas en `.env` |
-| `RATE_LIMIT_LOGIN_PER_MIN` | Límite de intentos en `/api/auth/login` por IP/min | `5` |
-| `RATE_LIMIT_API_PER_MIN` | Límite general en `/api/**` por IP/min | `60` |
+| Variable | Uso |
+|---|---|
+| `ENVIRONMENT` | Modo de ejecución (`production` o `development`) |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Conexión y credenciales de PostgreSQL |
+| `PRODUCTO_DATABASE_URL` | Ruta de la base SQLite (`sqlite:///./data/producto.db`) |
+| `MONGO_DB` | Nombre de la base de datos en MongoDB (`factura`) |
+| `JWT_SECRET`, `JWT_ISSUER`, `JWT_EXPIRATION_SECONDS` | Firma y vigencia de los tokens JWT (`JWT_SECRET` de al menos 32 caracteres) |
+| `AUTH_ADMIN_USER`, `AUTH_ADMIN_PASSWORD` | Credenciales iniciales con rol `ADMINISTRADOR` |
+| `AUTH_USER_USER`, `AUTH_USER_PASSWORD` | Credenciales iniciales con rol `USUARIO` |
+| `RATE_LIMIT_LOGIN_PER_MIN`, `RATE_LIMIT_API_PER_MIN` | Cuotas de solicitudes por minuto en login y API |
 
----
+### 2. Construir y levantar la arquitectura
+```bash
+docker compose up -d --build
+```
 
-## Despliegue con Docker Compose
+Verifica que todos los contenedores estén en ejecución:
+```bash
+docker compose ps
+```
 
-Desde la carpeta raíz `microservices_jimenez_molina/`:
-
-1. **Validar la configuración:**
-   ```bash
-   docker compose config --quiet
-   ```
-2. **Construir las imágenes y levantar todos los servicios:**
-   ```bash
-   docker compose up -d --build
-   ```
-3. **Verificar que los 7 contenedores estén activos:**
-   ```bash
-   docker compose ps
-   ```
-
----
-
-## Carga Inicial de Datos de Prueba (Solo Primera Vez)
-
-El repositorio incluye [seed.mjs](./seed.mjs) en la raíz del proyecto para poblar automáticamente las tres bases de datos con registros de prueba:
-- **PostgreSQL (`servicio-cliente`):** 5 clientes de prueba.
-- **SQLite (`servicio-producto`):** 6 productos de prueba.
-- **MongoDB (`servicio-factura`):** 3 facturas con sus respectivos detalles.
-
-### Ejecución
-Con los contenedores levantados (`docker compose up -d`), ejecuta:
+### 3. Cargar datos iniciales de prueba (opcional)
+Para poblar las bases de datos con un conjunto inicial de **5 clientes**, **6 productos** y **3 facturas con detalles**, ejecuta:
 
 ```bash
 node seed.mjs
 ```
 
-### Comportamiento de ejecución única (idempotente)
-- **Primera vez (bases de datos vacías):** inserta directamente los registros de prueba iniciales en PostgreSQL, SQLite y MongoDB para poder visualizarlos de inmediato en la aplicación web y en las consultas de los microservicios.
-- **Ejecuciones posteriores:** el script consulta previamente las tres bases de datos; si detecta registros existentes, **omite la inserción sin crear duplicados** y muestra el conteo actual.
+El script verifica primero si las tablas/colecciones ya contienen información; únicamente inserta los datos cuando las bases de datos están vacías, evitando duplicados en ejecuciones posteriores.
 
----
-
-## Acceso a la Aplicación y Endpoints API
-
-- **Aplicación Web (Frontend Angular):** `http://localhost:8080`
+### 4. Acceder al sistema
+- **Interfaz Web:** `http://localhost:8080`
 - **API Gateway:** `http://localhost:3000`
 
-### Endpoints disponibles (a través del API Gateway)
+---
 
-| Servicio | Método | Endpoint | Acceso / Roles |
+## Referencia de la API REST
+
+Todas las solicitudes pasan por el API Gateway (`http://localhost:3000` o vía proxy en `http://localhost:8080/api`):
+
+| Dominio | Método | Ruta | Permisos |
 |---|---|---|---|
-| **Auth** | `POST` | `/api/auth/login` | Público (con Rate Limit estricto) |
-| **Auth** | `GET` | `/api/auth/me` | Autenticado (`ADMINISTRADOR`, `USUARIO`) |
-| **Clientes** | `GET` | `/api/clientes` · `/api/clientes/:id` | `ADMINISTRADOR`, `USUARIO` |
-| **Clientes** | `POST` / `PUT` / `PATCH` / `DELETE` | `/api/clientes` · `/api/clientes/:id` | Solo `ADMINISTRADOR` |
-| **Productos** | `GET` | `/api/productos` · `/api/productos/:codigo` | `ADMINISTRADOR`, `USUARIO` |
-| **Productos** | `POST` / `PUT` / `PATCH` / `DELETE` | `/api/productos` · `/api/productos/:codigo` | Solo `ADMINISTRADOR` |
-| **Facturas** | `GET` | `/api/facturas` · `/api/facturas/:codigo` | `ADMINISTRADOR`, `USUARIO` |
-| **Facturas** | `POST` | `/api/facturas` · `/api/facturas/:codigo/detalles` | `ADMINISTRADOR`, `USUARIO` |
-| **Facturas** | `PATCH` / `DELETE` | `/api/facturas/:codigo` · `/api/facturas/:codigo/detalles/:id` | Solo `ADMINISTRADOR` |
+| **Autenticación** | `POST` | `/api/auth/login` | Público |
+| **Autenticación** | `GET` | `/api/auth/me` | `ADMINISTRADOR`, `USUARIO` |
+| **Clientes** | `GET` | `/api/clientes`, `/api/clientes/:id` | `ADMINISTRADOR`, `USUARIO` |
+| **Clientes** | `POST`, `PUT`, `PATCH`, `DELETE` | `/api/clientes`, `/api/clientes/:id` | `ADMINISTRADOR` |
+| **Productos** | `GET` | `/api/productos`, `/api/productos/:codigo` | `ADMINISTRADOR`, `USUARIO` |
+| **Productos** | `POST`, `PUT`, `PATCH`, `DELETE` | `/api/productos`, `/api/productos/:codigo` | `ADMINISTRADOR` |
+| **Facturas** | `GET` | `/api/facturas`, `/api/facturas/:codigo` | `ADMINISTRADOR`, `USUARIO` |
+| **Facturas** | `POST` | `/api/facturas`, `/api/facturas/:codigo/detalles` | `ADMINISTRADOR`, `USUARIO` |
+| **Facturas** | `PATCH`, `DELETE` | `/api/facturas/:codigo`, `/api/facturas/:codigo/detalles/:codigoDetalle` | `ADMINISTRADOR` |
 
 ---
 
-## Medidas de Seguridad Implementadas (Paso 19)
+## Diseño de Seguridad
 
-| N.º | Medida | Tipo | Componentes | Resumen Técnico |
-|---|---|---|---|---|
-| **#1** | **Autenticación mediante JWT** | Obligatoria | Gateway, 3 microservicios, Frontend | Tokens estándar RFC 7519 (`HS256`, verificación de firma en tiempo constante, `iss`, `iat`, `exp`) y contraseñas hasheadas con `PBKDF2WithHmacSHA256` (120 000 iteraciones). **Defensa en profundidad:** cada microservicio valida el JWT de forma independiente y `servicio-factura` propaga el encabezado `Authorization: Bearer <token>` hacia cliente y producto. |
-| **#2** | **Autorización basada en roles (RBAC)** | Obligatoria | Gateway, 3 microservicios, Frontend | Control de permisos diferenciado para `ADMINISTRADOR` y `USUARIO` en `RbacAuthorizationFilter` y replicado en los guards/middlewares de cada microservicio (`403 Forbidden`), además de interfaz adaptada por rol en Angular. |
-| **#3** | **Limitación de solicitudes (Rate Limiting)** | Adicional | API Gateway, Nginx | `RateLimitingWebFilter` con ventana deslizante de 60 s (`5 req/min` en login y `60 req/min` en API) devolviendo `429 Too Many Requests`, `Retry-After` y `X-RateLimit-*`, reforzado con `limit_req` en Nginx. |
-| **#4** | **Validación y sanitización de datos** | Adicional | 3 microservicios, Frontend | Listas blancas contra *mass assignment*, bloqueo de etiquetas HTML/XSS, `extra="forbid"` en Pydantic, bloqueo recursivo de operadores NoSQL (`$`, `.`, `__proto__`) y cálculo de totales protegido en servidor. |
-| **#5** | **Gestión segura de secretos y credenciales** | Adicional | Docker Compose, `.env`, `.gitignore` | Eliminación de claves hardcodeadas; variables obligatorias `${VAR:?...}` cargadas desde `.env` (ignorado por Git) y plantillas `.env.example` limpias. |
-| **#9** | **Protección de contenedores y redes Docker** | Adicional | 5 Dockerfiles, `.dockerignore`, Docker Compose | Ejecución con usuarios no-root en todos los servicios de aplicación, `no-new-privileges:true`, `cap_drop: ALL`, límites `mem_limit`/`pids_limit`, volumen persistente `producto_data` y red privada sin puertos internos expuestos. |
+El proyecto incorpora controles de seguridad en profundidad a lo largo de todas las capas:
+
+- **Autenticación JWT y defensa en profundidad:** el API Gateway autentica mediante contraseñas hasheadas con `PBKDF2WithHmacSHA256` y emite tokens JWT (`HS256`) verificados en tiempo constante. Cada microservicio valida el token de forma independiente y `servicio-factura` propaga el encabezado `Authorization` en sus llamadas internas a clientes y productos.
+- **Control de acceso basado en roles (RBAC):** separación de permisos entre `ADMINISTRADOR` (gestión completa de clientes, productos y facturas) y `USUARIO` (consulta del catálogo y emisión de facturas), aplicada tanto en el Gateway como en los microservicios y reflejada en la interfaz web.
+- **Limitación de solicitudes (*Rate Limiting*):** control de cuota por IP mediante ventana deslizante en `api-gateway` (con límite estricto en `/api/auth/login` y cuota general en `/api/**`, devolviendo `429 Too Many Requests` y `Retry-After`), complementado por `limit_req` en Nginx.
+- **Validación y sanitización de entradas:** listas blancas de campos en `servicio-cliente`, rechazo de propiedades no declaradas (`extra="forbid"`) en `servicio-producto`, bloqueo de etiquetas HTML/XSS y operadores NoSQL (`$`, `.`, `__proto__`) en `servicio-factura`, y cálculo de totales controlado exclusivamente en el servidor.
+- **Gestión de secretos por entorno:** las claves de bases de datos y firma JWT se inyectan exclusivamente desde `.env` mediante referencias obligatorias en `docker-compose.yml`.
+- **Endurecimiento de contenedores y red:** red privada `microservices-network` sin puertos internos expuestos al host, ejecución con usuarios no-root en los 5 servicios de aplicación, `no-new-privileges:true`, eliminación de capacidades del kernel (`cap_drop: ALL`), límites de memoria/procesos y volúmenes persistentes para las tres bases de datos.
 
 ---
 
-## Pruebas de Verificación
+## Operación y Mantenimiento
 
 ```bash
-# 1. Acceso sin token -> 401 Unauthorized
-curl -i http://localhost:3000/api/clientes
-
-# 2. Autenticación JWT -> 200 OK (retorna accessToken)
-curl -s -X POST http://localhost:3000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"TU_PASSWORD_ADMIN"}'
-
-# 3. Verificar usuarios no-root en los contenedores
-docker exec api-gateway id
-docker exec servicio-cliente id
-docker exec servicio-producto id
-docker exec servicio-factura id
-docker exec frontend id
-
-# 4. Verificar Zero-Trust interno (llamada directa sin JWT -> 401)
-docker exec servicio-factura node -e "fetch('http://servicio-cliente:3001/api/clientes').then(async r=>console.log(r.status, await r.text()))"
-```
-
----
-
-## Comandos Útiles de Docker
-
-```bash
-# Levantar en segundo plano reconstruyendo imágenes
-docker compose up -d --build
-
-# Ver estado de contenedores y puertos publicados
-docker compose ps
-
-# Ver registros en tiempo real de todos o de un servicio específico
+# Ver logs en tiempo real de toda la plataforma o de un servicio específico
 docker compose logs -f
 docker compose logs -f api-gateway
 
-# Detener los contenedores conservando los datos persistentes
+# Detener los contenedores conservando los volúmenes de datos
 docker compose down
+
+# Reconstruir imágenes y reiniciar servicios tras cambios en el código
+docker compose up -d --build
 ```
 
-> **Importante:** Evita ejecutar `docker compose down -v` en uso habitual, ya que elimina los volúmenes persistentes de PostgreSQL (`postgres_data`), SQLite (`producto_data`) y MongoDB (`mongo_data`).
+> Evita utilizar `docker compose down -v` en operación normal, ya que elimina los volúmenes persistentes `postgres_data`, `producto_data` y `mongo_data`.
