@@ -4,6 +4,14 @@ import { Factura } from '../models/factura.model.js';
 import { DetalleFactura } from '../models/detalle-factura.model.js';
 import { ProductoClienteService } from './producto-cliente.service.js';
 import { ClienteHttpService } from './cliente-http.service.js';
+import {
+  validateAddDetalle,
+  validateCreateFactura,
+  validateFacturaCodigo,
+  validatePositiveInt,
+  validateUpdateDetalle,
+  validateUpdateFactura,
+} from '../security/factura.validator.js';
 
 @Injectable()
 export class FacturaService {
@@ -13,15 +21,17 @@ export class FacturaService {
             private readonly clienteHttp: ClienteHttpService,
         ) {}
         
-    async crear(data: Factura){
-        await this.clienteHttp.verificarExistencia(data.cod_cliente);
+    async crear(rawData: unknown, authHeader?: string){
+        const data = validateCreateFactura(rawData);
+        await this.clienteHttp.verificarExistencia(data.cod_cliente, authHeader);
         const factura = await db.orm.Factura.where({codigo: data.codigo}).first();
         if (factura){
             throw new ConflictException("Codigo ya existe");
         }
         return db.orm.Factura.create({...data,fecha: data.fecha});
     }
-    async consultar(codigo: string) {
+    async consultar(rawCodigo: string) {
+        const codigo = validateFacturaCodigo(rawCodigo);
         const factura = await db.orm.Factura.where({ codigo }).first();
 
         if (!factura) {
@@ -35,10 +45,25 @@ export class FacturaService {
         return db.orm.Factura.all();
     }
 
-    async actualizar (codigo: string, data: Partial<Factura>){
-        const cambios: Record<string, unknown>={...data};
-        if (data.fecha){
-            cambios.fecha = new Date(data.fecha);
+    async actualizar (rawCodigo: string, rawData: unknown){
+        const codigo = validateFacturaCodigo(rawCodigo);
+        const sanitized = validateUpdateFactura(rawData);
+        const existente = await this.consultar(codigo);
+
+        const descuento = sanitized.descuento ?? existente.descuento;
+        const iva = sanitized.iva ?? existente.iva;
+        const total = existente.total ?? 0;
+        const totalAPagar = this.redondear(total - descuento + iva);
+        if (totalAPagar < 0) {
+            throw new BadRequestException('El total a pagar no puede resultar negativo.');
+        }
+
+        const cambios: Record<string, unknown> = {
+            ...sanitized,
+            total_a_pagar: totalAPagar,
+        };
+        if (sanitized.fecha) {
+            cambios.fecha = new Date(sanitized.fecha);
         }
         const factura = await db.orm.Factura.where({codigo:codigo}).update(cambios);
         if (!factura){
@@ -47,7 +72,8 @@ export class FacturaService {
         return factura;
     }
 
-    async eliminar(codigo: string) {
+    async eliminar(rawCodigo: string) {
+        const codigo = validateFacturaCodigo(rawCodigo);
         const factura = await db.orm.Factura.where({ codigo }).delete();
 
         if (!factura) {
@@ -66,10 +92,13 @@ export class FacturaService {
    * - Recalcula total y total_a_pagar de la factura.
    */
     async actualizarDetalle(
-        codigo: string,
-        codigoDetalle: number,
-        data: Partial<Pick<DetalleFactura, 'cod_producto' | 'cantidad' | 'subtotal'>>,
+        rawCodigo: string,
+        rawCodigoDetalle: number,
+        rawData: unknown,
     ) {
+        const codigo = validateFacturaCodigo(rawCodigo);
+        const codigoDetalle = validatePositiveInt(rawCodigoDetalle, 'codigoDetalle');
+        const data = validateUpdateDetalle(rawData);
         const factura = await this.consultar(codigo);
         const detalles = factura.detalles_factura ?? [];
 
@@ -81,12 +110,8 @@ export class FacturaService {
         const actual = detalles[indice];
         const cantidad = data.cantidad ?? actual.cantidad;
 
-        if (!Number.isInteger(cantidad) || cantidad <= 0) {
-        throw new BadRequestException('La cantidad debe ser un entero mayor a 0');
-        }
-
-        let subtotal = data.subtotal ?? actual.subtotal;
-        if (data.subtotal === undefined && data.cantidad !== undefined && actual.cantidad > 0) {
+        let subtotal = actual.subtotal;
+        if (data.cantidad !== undefined && actual.cantidad > 0) {
         const precioUnitario = actual.subtotal / actual.cantidad;
         subtotal = precioUnitario * cantidad;
         }
@@ -110,7 +135,9 @@ export class FacturaService {
      * Elimina un detalle (por su codigo) de la factura
      * y recalcula total y total_a_pagar.
      */
-    async eliminarDetalle(codigo: string, codigoDetalle: number) {
+    async eliminarDetalle(rawCodigo: string, rawCodigoDetalle: number) {
+        const codigo = validateFacturaCodigo(rawCodigo);
+        const codigoDetalle = validatePositiveInt(rawCodigoDetalle, 'codigoDetalle');
         const factura = await this.consultar(codigo);
         const detalles = factura.detalles_factura ?? [];
 
@@ -157,20 +184,12 @@ export class FacturaService {
         return Math.round((valor + Number.EPSILON) * 100) / 100;
     }
     async agregarDetalle(
-    codigo: string,
-    data: Pick<DetalleFactura, 'cod_producto' | 'cantidad'>,
+    rawCodigo: string,
+    rawData: unknown,
+    authHeader?: string,
   ) {
-    if (!Number.isInteger(data.cantidad) || data.cantidad <= 0) {
-      throw new BadRequestException('La cantidad debe ser un entero mayor a 0');
-    }
-
-    // En el contrato cod_factura es Int32, pero Factura.codigo es String
-    const codFactura = Number(codigo);
-    if (!Number.isInteger(codFactura)) {
-      throw new BadRequestException(
-        'El codigo de la factura debe ser numérico para registrar detalles',
-      );
-    }
+    const codigo = validateFacturaCodigo(rawCodigo);
+    const data = validateAddDetalle(rawData);
 
     const factura = await this.consultar(codigo);
     const detalles = factura.detalles_factura ?? [];
@@ -181,7 +200,7 @@ export class FacturaService {
       );
     }
 
-    const producto = await this.productoCliente.consultar(data.cod_producto);
+    const producto = await this.productoCliente.consultar(data.cod_producto, authHeader);
 
     const nuevo: DetalleFactura = {
       codigo: detalles.reduce((max, d) => Math.max(max, d.codigo), 0) + 1,

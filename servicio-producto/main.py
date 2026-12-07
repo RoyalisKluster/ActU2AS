@@ -4,11 +4,11 @@ from fastapi import FastAPI
 from config.database import engine, Base
 from router.producto_router import router as producto_router
 
-enviroment = os.getenv("ENVIROMENT", "production").strip().lower()
+enviroment = os.getenv("ENVIRONMENT", os.getenv("ENVIROMENT", "production")).strip().lower()
 enable_docs = enviroment == "development"
 
 app = FastAPI(
-    title="Servicio Prorducto",
+    title="Servicio Producto",
     description="Servicio desarrollado en Clases de Arquitectura de Software",
     version="1.0",
     redirect_slashes=False,
@@ -24,4 +24,4 @@ app.include_router(producto_router, prefix="/api")
 
 @app.get("/")
 def inicio():
-    return {"message": "Servicio Factura ejecutandose con exito"}
+    return {"message": "Servicio Producto ejecutandose con exito"}

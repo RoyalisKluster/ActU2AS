@@ -1,3 +1,17 @@
+export type UserRole = 'ADMINISTRADOR' | 'USUARIO';
+
+export interface AuthUser {
+  username: string;
+  role: UserRole;
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: AuthUser;
+}
+
 export interface Cliente {
   codigo: number;
   nombre: string;

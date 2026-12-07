@@ -21,6 +21,10 @@ export class ApiService {
     return this.http.put<Cliente>(`${this.baseUrl}/clientes/${code}`, client);
   }
 
+  deleteClient(code: number): Observable<unknown> {
+    return this.http.delete(`${this.baseUrl}/clientes/${code}`);
+  }
+
   getProducts(): Observable<Producto[]> {
     return this.http.get<Producto[]>(`${this.baseUrl}/productos`);
   }
@@ -47,6 +51,10 @@ export class ApiService {
 
   createInvoice(invoice: Factura): Observable<Factura> {
     return this.http.post<Factura>(`${this.baseUrl}/facturas`, invoice);
+  }
+
+  deleteInvoice(code: string): Observable<unknown> {
+    return this.http.delete(`${this.baseUrl}/facturas/${code}`);
   }
 
   addInvoiceDetail(code: string, detail: Pick<Factura['detalles_factura'][number], 'cod_producto' | 'cantidad'>): Observable<Factura> {

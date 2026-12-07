@@ -3,17 +3,29 @@ services:
     image: postgres:16
     container_name: postgres
     environment:
-      POSTGRES_DB: cliente
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: 123456
+      POSTGRES_DB: ${POSTGRES_DB:?Debe definir POSTGRES_DB en .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Debe definir POSTGRES_USER en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Debe definir POSTGRES_PASSWORD en .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d cliente"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    pids_limit: 128
     networks:
       - microservices-network
     restart: unless-stopped
@@ -29,6 +41,18 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    pids_limit: 128
     networks:
       - microservices-network
     restart: unless-stopped
@@ -42,14 +66,23 @@ services:
       PORT: 3001
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_NAME: cliente
-      DB_USER: postgres
-      DB_USERNAME: postgres
-      DB_PASSWORD: 123456
-      ENVIROMENT: ${ENVIROMENT}
+      DB_NAME: ${POSTGRES_DB:?Debe definir POSTGRES_DB en .env}
+      DB_USER: ${POSTGRES_USER:?Debe definir POSTGRES_USER en .env}
+      DB_USERNAME: ${POSTGRES_USER:?Debe definir POSTGRES_USER en .env}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Debe definir POSTGRES_PASSWORD en .env}
+      JWT_SECRET: ${JWT_SECRET:?Debe definir JWT_SECRET en .env}
+      JWT_ISSUER: ${JWT_ISSUER:-actu2as-api-gateway}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      ENVIROMENT: ${ENVIRONMENT:-production}
     depends_on:
       postgres:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 100
     networks:
       - microservices-network
     restart: unless-stopped
@@ -60,8 +93,19 @@ services:
       dockerfile: Dockerfile
     container_name: servicio-producto
     environment:
-      DATABASE_URL: sqlite:///./producto.db
-      ENVIROMENT: ${ENVIROMENT}
+      DATABASE_URL: ${PRODUCTO_DATABASE_URL:-sqlite:///./data/producto.db}
+      JWT_SECRET: ${JWT_SECRET:?Debe definir JWT_SECRET en .env}
+      JWT_ISSUER: ${JWT_ISSUER:-actu2as-api-gateway}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      ENVIROMENT: ${ENVIRONMENT:-production}
+    volumes:
+      - producto_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 100
     networks:
       - microservices-network
     restart: unless-stopped
@@ -73,10 +117,13 @@ services:
     container_name: servicio-factura
     environment:
       PORT: 3003
-      DATABASE_URL: mongodb://mongo:27017/factura
+      DATABASE_URL: mongodb://mongo:27017/${MONGO_DB:-factura}
       CLIENTE_SERVICE_URL: http://servicio-cliente:3001/api/clientes
       PRODUCTO_SERVICE_URL: http://servicio-producto:3002/api/productos
-      ENVIROMENT: ${ENVIROMENT}
+      JWT_SECRET: ${JWT_SECRET:?Debe definir JWT_SECRET en .env}
+      JWT_ISSUER: ${JWT_ISSUER:-actu2as-api-gateway}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      ENVIROMENT: ${ENVIRONMENT:-production}
     depends_on:
       mongo:
         condition: service_healthy
@@ -84,6 +131,12 @@ services:
         condition: service_started
       servicio-producto:
         condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 384m
+    pids_limit: 100
     networks:
       - microservices-network
     restart: unless-stopped
@@ -100,11 +153,27 @@ services:
       CLIENTE_SERVICE_URL: http://servicio-cliente:3001
       PRODUCTO_SERVICE_URL: http://servicio-producto:3002
       FACTURA_SERVICE_URL: http://servicio-factura:3003
-      ENVIROMENT: ${ENVIROMENT}
+      JWT_SECRET: ${JWT_SECRET:?Debe definir JWT_SECRET en .env}
+      JWT_ISSUER: ${JWT_ISSUER:-actu2as-api-gateway}
+      JWT_EXPIRATION_SECONDS: ${JWT_EXPIRATION_SECONDS:-3600}
+      AUTH_ADMIN_USER: ${AUTH_ADMIN_USER:?Debe definir AUTH_ADMIN_USER en .env}
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:?Debe definir AUTH_ADMIN_PASSWORD en .env}
+      AUTH_USER_USER: ${AUTH_USER_USER:?Debe definir AUTH_USER_USER en .env}
+      AUTH_USER_PASSWORD: ${AUTH_USER_PASSWORD:?Debe definir AUTH_USER_PASSWORD en .env}
+      RATE_LIMIT_LOGIN_PER_MIN: ${RATE_LIMIT_LOGIN_PER_MIN:-5}
+      RATE_LIMIT_API_PER_MIN: ${RATE_LIMIT_API_PER_MIN:-60}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      ENVIROMENT: ${ENVIRONMENT:-production}
     depends_on:
       - servicio-cliente
       - servicio-producto
       - servicio-factura
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
     networks:
       - microservices-network
     restart: unless-stopped
@@ -115,9 +184,15 @@ services:
       dockerfile: Dockerfile
     container_name: frontend
     ports:
-      - "8080:80"
+      - "8080:8080"
     depends_on:
       - api-gateway
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    pids_limit: 64
     networks:
       - microservices-network
     restart: unless-stopped
@@ -125,6 +200,7 @@ services:
 volumes:
   postgres_data:
   mongo_data:
+  producto_data:
 
 networks:
   microservices-network:

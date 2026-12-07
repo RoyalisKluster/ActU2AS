@@ -1,10 +1,16 @@
 import { Cliente } from "../models/cliente.model.ts";
+import {
+  parsePositiveId,
+  validateCreateCliente,
+  validateUpdateCliente,
+} from "../security/cliente.validator.ts";
 
 export const obtenerClientes = async () => {
   return Cliente.findAll();
 };
 
-export const obtenerClienteID = async (id: number) => {
+export const obtenerClienteID = async (rawId: unknown) => {
+  const id = parsePositiveId(rawId);
   const cliente = await Cliente.findByPk(id);
   if (!cliente) {
     throw Error("Cliente no encontrado");
@@ -12,23 +18,24 @@ export const obtenerClienteID = async (id: number) => {
   return cliente;
 };
 
-export const crearCliente = async (data: any) => {
-  if (!data || !data.nombre || !data.direccion || !data.telefono) {
-    throw Error("Faltan campos obligatorios (nombre, direccion, telefono)");
-  }
-  return await Cliente.create(data);
+export const crearCliente = async (data: unknown) => {
+  const sanitized = validateCreateCliente(data);
+  return await Cliente.create(sanitized);
 };
 
-export const actualizarClienteID = async (id: number, data: any) => {
+export const actualizarClienteID = async (rawId: unknown, data: unknown, partial = false) => {
+  const id = parsePositiveId(rawId);
+  const sanitized = validateUpdateCliente(data, partial);
   const cliente = await Cliente.findByPk(id);
   if (!cliente) {
     throw Error("Cliente no encontrado");
   }
-  await cliente.update(data);
+  await cliente.update(sanitized);
   return cliente;
 };
 
-export const eliminarCliente = async (id: number) => {
+export const eliminarCliente = async (rawId: unknown) => {
+  const id = parsePositiveId(rawId);
   const cliente = await Cliente.findByPk(id);
   if (!cliente) {
     throw Error("Cliente no encontrado");

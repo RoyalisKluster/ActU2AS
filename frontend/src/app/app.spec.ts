@@ -2,19 +2,33 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { App } from './app';
 import { ApiService } from './services/api.service';
+import { AuthService } from './services/auth.service';
 
 describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [{
-        provide: ApiService,
-        useValue: {
-          getClients: () => of([]),
-          getProducts: () => of([]),
-          getInvoices: () => of([]),
+      providers: [
+        {
+          provide: ApiService,
+          useValue: {
+            getClients: () => of([]),
+            getProducts: () => of([]),
+            getInvoices: () => of([]),
+          },
         },
-      }],
+        {
+          provide: AuthService,
+          useValue: {
+            getUser: () => ({ username: 'admin', role: 'ADMINISTRADOR' }),
+            getToken: () => 'fake.jwt.token',
+            isAuthenticated: () => true,
+            isAdmin: () => true,
+            login: () => of({ accessToken: 'fake.jwt.token', tokenType: 'Bearer', expiresIn: 3600, user: { username: 'admin', role: 'ADMINISTRADOR' } }),
+            logout: () => {},
+          },
+        },
+      ],
     })
       .compileComponents();
   });
