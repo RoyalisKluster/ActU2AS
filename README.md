@@ -118,10 +118,10 @@ Desde la carpeta raíz `microservices_jimenez_molina/`:
 
 ## Carga Inicial de Datos de Prueba (Solo Primera Vez)
 
-El repositorio incluye [seed.mjs](./seed.mjs) en la raíz del proyecto para poblar automáticamente las tres bases de datos a través del API Gateway:
+El repositorio incluye [seed.mjs](./seed.mjs) en la raíz del proyecto para poblar automáticamente las tres bases de datos con registros de prueba:
 - **PostgreSQL (`servicio-cliente`):** 5 clientes de prueba.
 - **SQLite (`servicio-producto`):** 6 productos de prueba.
-- **MongoDB (`servicio-factura`):** 3 facturas con sus respectivos detalles (validando clientes, productos y cálculo de totales en el servidor con propagación de JWT).
+- **MongoDB (`servicio-factura`):** 3 facturas con sus respectivos detalles.
 
 ### Ejecución
 Con los contenedores levantados (`docker compose up -d`), ejecuta:
@@ -131,8 +131,8 @@ node seed.mjs
 ```
 
 ### Comportamiento de ejecución única (idempotente)
-- **Primera vez (bases de datos vacías):** autentica al usuario `ADMINISTRADOR` configurado en `.env` e inserta todos los registros iniciales en los 3 servicios.
-- **Ejecuciones posteriores:** el script consulta previamente `/api/clientes`, `/api/productos` y `/api/facturas`; si detecta registros existentes, **omite la inserción sin crear duplicados** y muestra el conteo actual.
+- **Primera vez (bases de datos vacías):** inserta directamente los registros de prueba iniciales en PostgreSQL, SQLite y MongoDB para poder visualizarlos de inmediato en la aplicación web y en las consultas de los microservicios.
+- **Ejecuciones posteriores:** el script consulta previamente las tres bases de datos; si detecta registros existentes, **omite la inserción sin crear duplicados** y muestra el conteo actual.
 
 ---
 

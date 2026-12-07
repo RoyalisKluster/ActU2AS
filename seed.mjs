@@ -1,185 +1,204 @@
 #!/usr/bin/env node
 /**
- * Script de carga inicial de datos de prueba (idempotente / solo primera vez).
+ * Script de carga inicial de datos de prueba (ejecución única / idempotente).
  *
- * - Inserta registros de prueba en los 3 microservicios a través del API Gateway:
- *     1. servicio-cliente  (PostgreSQL) -> 5 clientes
- *     2. servicio-producto (SQLite)     -> 6 productos
- *     3. servicio-factura  (MongoDB)    -> 3 facturas con sus detalles
- * - Lee las credenciales de administrador desde el archivo .env (sin hardcodear secretos).
- * - Antes de insertar, consulta los 3 servicios: si ya existen registros en cualquiera
- *   de ellos, omite la carga automáticamente para ejecutarse solo la primera vez.
+ * Inserta registros de prueba directamente en las 3 bases de datos de los contenedores:
+ *   - PostgreSQL (contenedor `postgres`)          -> tabla `cliente`  (5 registros)
+ *   - SQLite     (contenedor `servicio-producto`) -> tabla `producto` (6 registros)
+ *   - MongoDB    (contenedor `mongodb`)           -> colección `Factura` (3 registros con detalles)
+ *
+ * Solo inserta datos la primera vez cuando las bases de datos están vacías.
+ * Si ya existen registros, omite la carga sin duplicar información.
  *
  * Uso:
  *   node seed.mjs
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
-function loadEnvFile(filePath) {
-  if (!existsSync(filePath)) return;
-  const content = readFileSync(filePath, 'utf8');
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eqIdx = line.indexOf('=');
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    let value = line.slice(eqIdx + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    if (key && process.env[key] === undefined) {
-      process.env[key] = value;
-    }
-  }
-}
-
-loadEnvFile(resolve(process.cwd(), '.env'));
-
-const API_URL = (process.env.API_GATEWAY_URL || 'http://localhost:3000').replace(/\/+$/, '');
-const ADMIN_USER = process.env.AUTH_ADMIN_USER || '';
-const ADMIN_PASSWORD = process.env.AUTH_ADMIN_PASSWORD || '';
-
-const CLIENTES_SEED = [
-  {
-    nombre: 'Maria Fernanda Gonzalez',
-    direccion: 'Av. Amazonas N34-120 y Naciones Unidas, Quito',
-    telefono: '0998765432',
-  },
-  {
-    nombre: 'Carlos Andres Mendoza',
-    direccion: 'Calle 9 de Octubre 415 y Boyaca, Guayaquil',
-    telefono: '0987654321',
-  },
-  {
-    nombre: 'Ana Lucia Torres',
-    direccion: 'Av. Solano 2-45 y Remigio Crespo, Cuenca',
-    telefono: '0991122334',
-  },
-  {
-    nombre: 'Luis Alberto Herrera',
-    direccion: 'Av. General Ruminahui 850, Sangolqui',
-    telefono: '0984455667',
-  },
-  {
-    nombre: 'Sofia Valeria Ramirez',
-    direccion: 'Av. 6 de Diciembre N26-80 y Orellana, Quito',
-    telefono: '0993344556',
-  },
-];
-
-// Nota: el esquema de servicio-producto exige nombre entre 2 y 20 caracteres.
-const PRODUCTOS_SEED = [
-  {
-    nombre: 'Laptop Pro 15',
-    descripcion: 'Computadora portatil 16GB RAM SSD 512GB',
-    precio: 950.0,
-    stock: 12,
-  },
-  {
-    nombre: 'Mouse Inalambrico',
-    descripcion: 'Mouse ergonomico optico USB recargable',
-    precio: 24.5,
-    stock: 40,
-  },
-  {
-    nombre: 'Teclado Mecanico',
-    descripcion: 'Teclado mecanico retroiluminado en espanol',
-    precio: 68.0,
-    stock: 25,
-  },
-  {
-    nombre: 'Monitor 27 4K',
-    descripcion: 'Monitor IPS 27 pulgadas resolucion UHD',
-    precio: 340.0,
-    stock: 10,
-  },
-  {
-    nombre: 'Audifonos BT',
-    descripcion: 'Audifonos inalambricos con cancelacion de ruido',
-    precio: 85.0,
-    stock: 30,
-  },
-  {
-    nombre: 'SSD NVMe 1TB',
-    descripcion: 'Unidad de estado solido M.2 PCIe Gen4 1TB',
-    precio: 92.0,
-    stock: 20,
-  },
-];
-
-async function apiRequest(path, { method = 'GET', token = '', body } = {}) {
-  const headers = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-
-  let response;
+function dockerExec(container, args, stdin = undefined) {
   try {
-    response = await fetch(`${API_URL}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    return execFileSync('docker', ['exec', '-i', container, ...args], {
+      input: stdin,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim();
   } catch (error) {
+    const stderr = error?.stderr?.toString?.().trim() || error.message;
     throw new Error(
-      `No se pudo conectar con el API Gateway en ${API_URL}. Verifica que Docker Compose esté ejecutándose (docker compose up -d).`,
+      `No se pudo ejecutar el comando en el contenedor "${container}". Verifica que los contenedores estén activos (docker compose up -d).\nDetalle: ${stderr}`,
     );
   }
-
-  const text = await response.text();
-  let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = text;
-  }
-
-  if (!response.ok) {
-    const detail =
-      (data && typeof data === 'object' && (data.mensaje || data.message || data.detail)) ||
-      text ||
-      response.statusText;
-    throw new Error(`HTTP ${response.status} en ${method} ${path}: ${detail}`);
-  }
-  return data;
 }
 
-async function main() {
-  if (!ADMIN_USER || !ADMIN_PASSWORD) {
-    console.error(
-      'Error: Define AUTH_ADMIN_USER y AUTH_ADMIN_PASSWORD en el archivo .env antes de ejecutar este script.',
-    );
-    process.exit(1);
-  }
-
-  console.log(`Conectando con el API Gateway (${API_URL})...`);
-  const login = await apiRequest('/api/auth/login', {
-    method: 'POST',
-    body: { username: ADMIN_USER, password: ADMIN_PASSWORD },
-  });
-  const token = login.accessToken;
-  console.log(`Autenticado como "${login.user.username}" (${login.user.role}).`);
-
-  // Verificación de primera ejecución (idempotencia real consultando las 3 BDs)
-  const [clientesActuales, productosActuales, facturasActuales] = await Promise.all([
-    apiRequest('/api/clientes', { token }),
-    apiRequest('/api/productos', { token }),
-    apiRequest('/api/facturas', { token }),
+function getPostgresCount() {
+  const out = dockerExec('postgres', [
+    'sh',
+    '-c',
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT COUNT(*) FROM cliente;"',
   ]);
+  return Number.parseInt(out, 10) || 0;
+}
 
-  if (
-    clientesActuales.length > 0 ||
-    productosActuales.length > 0 ||
-    facturasActuales.length > 0
-  ) {
-    console.log('\nCarga inicial omitida: ya existen registros en las bases de datos.');
+function getSqliteCount() {
+  const py = [
+    'import sqlite3',
+    'con = sqlite3.connect("/app/data/producto.db")',
+    'print(con.execute("SELECT COUNT(*) FROM producto").fetchone()[0])',
+    'con.close()',
+  ].join('\n');
+  const out = dockerExec('servicio-producto', ['python', '-'], py);
+  return Number.parseInt(out, 10) || 0;
+}
+
+function getMongoCount() {
+  const out = dockerExec('mongodb', [
+    'mongosh',
+    '--quiet',
+    'factura',
+    '--eval',
+    'print(db.Factura.countDocuments())',
+  ]);
+  const lines = out.split(/\r?\n/).filter(Boolean);
+  return Number.parseInt(lines[lines.length - 1], 10) || 0;
+}
+
+function seedPostgres() {
+  const sql = `
+INSERT INTO cliente (nombre, direccion, telefono) VALUES
+  ('Maria Fernanda Gonzalez', 'Av. Amazonas N34-120 y Naciones Unidas, Quito', '0998765432'),
+  ('Carlos Andres Mendoza', 'Calle 9 de Octubre 415 y Boyaca, Guayaquil', '0987654321'),
+  ('Ana Lucia Torres', 'Av. Solano 2-45 y Remigio Crespo, Cuenca', '0991122334'),
+  ('Luis Alberto Herrera', 'Av. General Ruminahui 850, Sangolqui', '0984455667'),
+  ('Sofia Valeria Ramirez', 'Av. 6 de Diciembre N26-80 y Orellana, Quito', '0993344556')
+RETURNING codigo, nombre;
+`;
+  const out = dockerExec(
+    'postgres',
+    ['sh', '-c', 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAF "|"'],
+    sql,
+  );
+  return out
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.includes('|'))
+    .map((line) => {
+      const [codigo, nombre] = line.split('|');
+      return { codigo: Number(codigo), nombre };
+    });
+}
+
+function seedSqlite() {
+  const py = `
+import json, sqlite3
+
+productos = [
+    ("Laptop Pro 15", "Computadora portatil 16GB RAM SSD 512GB", 950.0, 12),
+    ("Mouse Inalambrico", "Mouse ergonomico optico USB recargable", 24.5, 40),
+    ("Teclado Mecanico", "Teclado mecanico retroiluminado en espanol", 68.0, 25),
+    ("Monitor 27 4K", "Monitor IPS 27 pulgadas resolucion UHD", 340.0, 10),
+    ("Audifonos BT", "Audifonos inalambricos con cancelacion de ruido", 85.0, 30),
+    ("SSD NVMe 1TB", "Unidad de estado solido M.2 PCIe Gen4 1TB", 92.0, 20),
+]
+
+con = sqlite3.connect("/app/data/producto.db")
+cur = con.cursor()
+creados = []
+for nombre, descripcion, precio, stock in productos:
+    cur.execute(
+        "INSERT INTO producto (nombre, descripcion, precio, stock) VALUES (?, ?, ?, ?)",
+        (nombre, descripcion, precio, stock),
+    )
+    creados.append({"codigo": cur.lastrowid, "nombre": nombre, "precio": precio, "stock": stock})
+con.commit()
+con.close()
+print(json.dumps(creados))
+`;
+  const out = dockerExec('servicio-producto', ['python', '-'], py);
+  return JSON.parse(out);
+}
+
+function seedMongo(clientes, productos) {
+  const facturas = [
+    {
+      codigo: '1001',
+      fecha: '2026-12-01T00:00:00.000Z',
+      cod_cliente: clientes[0].codigo,
+      descuento: 20,
+      iva: 115,
+      detalles: [
+        { codigo: 1, cod_producto: productos[0].codigo, cantidad: 1, precio: productos[0].precio },
+        { codigo: 2, cod_producto: productos[1].codigo, cantidad: 2, precio: productos[1].precio },
+      ],
+    },
+    {
+      codigo: '1002',
+      fecha: '2026-12-03T00:00:00.000Z',
+      cod_cliente: clientes[1].codigo,
+      descuento: 10,
+      iva: 58,
+      detalles: [
+        { codigo: 1, cod_producto: productos[2].codigo, cantidad: 2, precio: productos[2].precio },
+        { codigo: 2, cod_producto: productos[3].codigo, cantidad: 1, precio: productos[3].precio },
+      ],
+    },
+    {
+      codigo: '1003',
+      fecha: '2026-12-06T00:00:00.000Z',
+      cod_cliente: clientes[2].codigo,
+      descuento: 0,
+      iva: 32,
+      detalles: [
+        { codigo: 1, cod_producto: productos[4].codigo, cantidad: 1, precio: productos[4].precio },
+        { codigo: 2, cod_producto: productos[5].codigo, cantidad: 2, precio: productos[5].precio },
+      ],
+    },
+  ];
+
+  const docs = facturas.map((f) => {
+    const detalles_factura = f.detalles.map((d) => ({
+      codigo: d.codigo,
+      cod_producto: d.cod_producto,
+      cantidad: d.cantidad,
+      subtotal: Math.round((d.cantidad * d.precio + Number.EPSILON) * 100) / 100,
+    }));
+    const total =
+      Math.round(
+        (detalles_factura.reduce((acc, d) => acc + d.subtotal, 0) + Number.EPSILON) * 100,
+      ) / 100;
+    const total_a_pagar = Math.round((total - f.descuento + f.iva + Number.EPSILON) * 100) / 100;
+    return {
+      codigo: f.codigo,
+      fecha: f.fecha,
+      cod_cliente: f.cod_cliente,
+      descuento: f.descuento,
+      iva: f.iva,
+      total,
+      total_a_pagar,
+      detalles_factura,
+    };
+  });
+
+  const js = `
+const raw = ${JSON.stringify(docs)};
+const docs = raw.map(d => ({ ...d, fecha: new Date(d.fecha) }));
+db.Factura.insertMany(docs);
+print(docs.length);
+`;
+  dockerExec('mongodb', ['mongosh', '--quiet', 'factura'], js);
+  return docs;
+}
+
+function main() {
+  console.log('Verificando estado inicial de las bases de datos...');
+  const clientesCount = getPostgresCount();
+  const productosCount = getSqliteCount();
+  const facturasCount = getMongoCount();
+
+  if (clientesCount > 0 || productosCount > 0 || facturasCount > 0) {
+    console.log('\nCarga inicial omitida: las bases de datos ya contienen registros.');
     console.log(
-      `Estado actual -> Clientes: ${clientesActuales.length} | Productos: ${productosActuales.length} | Facturas: ${facturasActuales.length}`,
+      `Estado actual -> Clientes: ${clientesCount} | Productos: ${productosCount} | Facturas: ${facturasCount}`,
     );
     console.log(
       'Este script solo inserta datos de prueba la primera vez sobre bases de datos vacías.',
@@ -187,107 +206,36 @@ async function main() {
     return;
   }
 
-  console.log('\nBases de datos vacías detectadas. Iniciando carga inicial de datos de prueba...\n');
+  console.log('\nBases de datos vacías detectadas. Insertando registros de prueba...\n');
 
-  // 1. Insertar clientes (PostgreSQL)
-  const clientesCreados = [];
-  for (const cliente of CLIENTES_SEED) {
-    const creado = await apiRequest('/api/clientes', {
-      method: 'POST',
-      token,
-      body: cliente,
-    });
-    clientesCreados.push(creado);
-    console.log(`  [PostgreSQL] Cliente #${creado.codigo}: ${creado.nombre}`);
+  const clientes = seedPostgres();
+  for (const c of clientes) {
+    console.log(`  [PostgreSQL] Cliente #${c.codigo}: ${c.nombre}`);
   }
 
-  // 2. Insertar productos (SQLite)
-  const productosCreados = [];
-  for (const producto of PRODUCTOS_SEED) {
-    const creado = await apiRequest('/api/productos', {
-      method: 'POST',
-      token,
-      body: producto,
-    });
-    productosCreados.push(creado);
+  const productos = seedSqlite();
+  for (const p of productos) {
     console.log(
-      `  [SQLite]     Producto #${creado.codigo}: ${creado.nombre} ($${creado.precio.toFixed(2)}, stock: ${creado.stock})`,
+      `  [SQLite]     Producto #${p.codigo}: ${p.nombre} ($${Number(p.precio).toFixed(2)}, stock: ${p.stock})`,
     );
   }
 
-  // 3. Insertar facturas y detalles (MongoDB + validación cruzada con JWT propagado)
-  const facturasSeed = [
-    {
-      codigo: '1001',
-      fecha: '2026-12-01',
-      cod_cliente: clientesCreados[0].codigo,
-      descuento: 20.0,
-      iva: 115.0,
-      detalles: [
-        { cod_producto: productosCreados[0].codigo, cantidad: 1 },
-        { cod_producto: productosCreados[1].codigo, cantidad: 2 },
-      ],
-    },
-    {
-      codigo: '1002',
-      fecha: '2026-12-03',
-      cod_cliente: clientesCreados[1].codigo,
-      descuento: 10.0,
-      iva: 58.0,
-      detalles: [
-        { cod_producto: productosCreados[2].codigo, cantidad: 2 },
-        { cod_producto: productosCreados[3].codigo, cantidad: 1 },
-      ],
-    },
-    {
-      codigo: '1003',
-      fecha: '2026-12-06',
-      cod_cliente: clientesCreados[2].codigo,
-      descuento: 0.0,
-      iva: 32.0,
-      detalles: [
-        { cod_producto: productosCreados[4].codigo, cantidad: 1 },
-        { cod_producto: productosCreados[5].codigo, cantidad: 2 },
-      ],
-    },
-  ];
-
-  for (const fac of facturasSeed) {
-    await apiRequest('/api/facturas', {
-      method: 'POST',
-      token,
-      body: {
-        codigo: fac.codigo,
-        fecha: fac.fecha,
-        cod_cliente: fac.cod_cliente,
-        descuento: fac.descuento,
-        iva: fac.iva,
-        total: 0,
-        total_a_pagar: 0,
-        detalles_factura: [],
-      },
-    });
-
-    let facturaFinal = null;
-    for (const det of fac.detalles) {
-      facturaFinal = await apiRequest(`/api/facturas/${fac.codigo}/detalles`, {
-        method: 'POST',
-        token,
-        body: det,
-      });
-    }
+  const facturas = seedMongo(clientes, productos);
+  for (const f of facturas) {
     console.log(
-      `  [MongoDB]    Factura #${fac.codigo} (Cliente #${fac.cod_cliente}) -> ${fac.detalles.length} detalles | Total a pagar: $${Number(facturaFinal.total_a_pagar).toFixed(2)}`,
+      `  [MongoDB]    Factura #${f.codigo} (Cliente #${f.cod_cliente}) -> ${f.detalles_factura.length} detalles | Total a pagar: $${Number(f.total_a_pagar).toFixed(2)}`,
     );
   }
 
   console.log('\nCarga inicial completada exitosamente:');
   console.log(
-    `  Clientes: ${clientesCreados.length} | Productos: ${productosCreados.length} | Facturas: ${facturasSeed.length}`,
+    `  Clientes: ${clientes.length} | Productos: ${productos.length} | Facturas: ${facturas.length}`,
   );
 }
 
-main().catch((error) => {
+try {
+  main();
+} catch (error) {
   console.error(`\nError durante la carga inicial: ${error.message}`);
   process.exit(1);
-});
+}
