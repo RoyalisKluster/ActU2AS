@@ -12,3 +12,7 @@ env/
 .vscode
 *.log
 .DS_Store
+data/
+*.db
+*.sqlite
+*.sqlite3

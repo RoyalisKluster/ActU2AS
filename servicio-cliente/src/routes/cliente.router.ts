@@ -6,11 +6,17 @@ import {
   actualizarClienteID,
   eliminarCliente,
 } from "../controllers/cliente.controller";
+import { requireRoles, verifyJwtHook } from "../middleware/jwt.middleware";
+
+const ROLES_LECTURA = requireRoles("ADMINISTRADOR", "USUARIO");
+const ROLES_ADMIN = requireRoles("ADMINISTRADOR");
 
 export const clienteRouter = (app: FastifyInstance) => {
-  app.get("/clientes", obtenerClientes);
+  app.addHook("onRequest", verifyJwtHook);
 
-  app.get("/clientes/:id", async (req, res) => {
+  app.get("/clientes", { preHandler: ROLES_LECTURA }, obtenerClientes);
+
+  app.get("/clientes/:id", { preHandler: ROLES_LECTURA }, async (req, res) => {
     try {
       const { id } = req.params as any;
       return await obtenerClienteID(id);
@@ -20,7 +26,7 @@ export const clienteRouter = (app: FastifyInstance) => {
     }
   });
 
-  app.post("/clientes", async (req, res) => {
+  app.post("/clientes", { preHandler: ROLES_ADMIN }, async (req, res) => {
     try {
       const cliente = req.body;
       return await crearCliente(cliente);
@@ -29,21 +35,21 @@ export const clienteRouter = (app: FastifyInstance) => {
     }
   });
 
-  const handleActualizar = async (req: any, res: any) => {
+  const handleActualizar = (partial: boolean) => async (req: any, res: any) => {
     try {
       const { id } = req.params as any;
       const cliente = req.body;
-      return await actualizarClienteID(id, cliente);
+      return await actualizarClienteID(id, cliente, partial);
     } catch (error: any) {
       const status = error?.message === "Cliente no encontrado" ? 404 : 400;
       res.code(status).send({ mensaje: error?.message ?? "Error al actualizar el cliente" });
     }
   };
 
-  app.put("/clientes/:id", handleActualizar);
-  app.patch("/clientes/:id", handleActualizar);
+  app.put("/clientes/:id", { preHandler: ROLES_ADMIN }, handleActualizar(false));
+  app.patch("/clientes/:id", { preHandler: ROLES_ADMIN }, handleActualizar(true));
 
-  app.delete("/clientes/:id", async (req, res) => {
+  app.delete("/clientes/:id", { preHandler: ROLES_ADMIN }, async (req, res) => {
     try {
       const { id } = req.params as any;
       return await eliminarCliente(id);

@@ -11,7 +11,10 @@ public class HomeController {
     public Map<String, Object> inicio() {
         return Map.of(
             "mensaje", "API Gateway ejecutándose con éxito",
+            "seguridad", "Autenticación JWT (HS256) y RBAC habilitados",
             "rutas", Map.of(
+                "login", "POST /api/auth/login",
+                "perfil", "GET /api/auth/me",
                 "clientes", "/api/clientes",
                 "productos", "/api/productos",
                 "facturas", "/api/facturas"

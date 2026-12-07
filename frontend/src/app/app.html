@@ -1,3 +1,37 @@
+@if (!authUser) {
+  <main class="login-shell">
+    <section class="content-card login-card">
+      <div class="login-brand">
+        <span class="brand-icon" aria-hidden="true">⌁</span>
+        <div>
+          <h1>Servicio de facturación</h1>
+          <p>Acceso protegido con autenticación JWT</p>
+        </div>
+      </div>
+
+      @if (notice) {
+        <div class="notice" [class.notice-error]="notice.kind === 'error'" role="status" aria-live="polite">
+          <span>{{ notice.kind === 'success' ? '✓' : '!' }}</span>{{ notice.text }}
+          <button type="button" aria-label="Cerrar mensaje" (click)="notice = null">×</button>
+        </div>
+      }
+
+      <form (ngSubmit)="login()">
+        <label>
+          Usuario
+          <input name="loginUsername" [(ngModel)]="loginUsername" required autocomplete="username" placeholder="Ej. admin o usuario">
+        </label>
+        <label>
+          Contraseña
+          <input name="loginPassword" [(ngModel)]="loginPassword" required type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña">
+        </label>
+        <button class="button button-primary login-submit" type="submit" [disabled]="loginLoading">
+          {{ loginLoading ? 'Verificando...' : 'Iniciar sesión' }}
+        </button>
+      </form>
+    </section>
+  </main>
+} @else {
 <header class="topbar">
   <a class="brand" href="#" (click)="$event.preventDefault(); navigate('inicio')">
     <span class="brand-icon" aria-hidden="true">⌁</span>
@@ -11,34 +45,44 @@
     <button [class.active]="section === 'facturas'" (click)="navigate('facturas')">Facturas</button>
   </nav>
 
-  <div class="service-search">
-    <label class="search-input">
-      <span aria-hidden="true">⌕</span>
-      <input
-        name="serviceSearch"
-        [(ngModel)]="searchQuery"
-        (focus)="searchOpen = true"
-        (ngModelChange)="searchOpen = true"
-        autocomplete="off"
-        placeholder="Buscar función o servicio"
-        aria-label="Buscar función o servicio"
-      >
-      @if (searchQuery) {
-        <button type="button" class="clear-search" aria-label="Limpiar búsqueda" (click)="searchQuery = ''; searchOpen = false">×</button>
-      }
-    </label>
-    @if (searchOpen && searchQuery.trim()) {
-      <div class="search-results">
-        @for (option of filteredServiceActions; track option.action) {
-          <button type="button" class="search-result" (click)="runSearchAction(option.action)">
-            <span class="result-icon">↗</span>
-            <span><strong>{{ option.label }}</strong><small>{{ option.description }}</small></span>
-          </button>
-        } @empty {
-          <p class="search-empty">No se encontraron funciones para “{{ searchQuery }}”.</p>
+  <div class="topbar-right">
+    <div class="service-search">
+      <label class="search-input">
+        <span aria-hidden="true">⌕</span>
+        <input
+          name="serviceSearch"
+          [(ngModel)]="searchQuery"
+          (focus)="searchOpen = true"
+          (ngModelChange)="searchOpen = true"
+          autocomplete="off"
+          placeholder="Buscar función o servicio"
+          aria-label="Buscar función o servicio"
+        >
+        @if (searchQuery) {
+          <button type="button" class="clear-search" aria-label="Limpiar búsqueda" (click)="searchQuery = ''; searchOpen = false">×</button>
         }
-      </div>
-    }
+      </label>
+      @if (searchOpen && searchQuery.trim()) {
+        <div class="search-results">
+          @for (option of filteredServiceActions; track option.action) {
+            <button type="button" class="search-result" (click)="runSearchAction(option.action)">
+              <span class="result-icon">↗</span>
+              <span><strong>{{ option.label }}</strong><small>{{ option.description }}</small></span>
+            </button>
+          } @empty {
+            <p class="search-empty">No se encontraron funciones para “{{ searchQuery }}”.</p>
+          }
+        </div>
+      }
+    </div>
+
+    <div class="session-pill">
+      <span class="session-meta">
+        <strong>{{ authUser.username }}</strong>
+        <small>{{ authUser.role }}</small>
+      </span>
+      <button type="button" class="button button-quiet logout-button" (click)="logout()">Salir</button>
+    </div>
   </div>
 </header>
 
@@ -79,13 +123,13 @@
   @if (section === 'clientes') {
     <section class="page-section">
       @if (clientScreen === 'list') {
-        <div class="section-intro"><div><span class="eyebrow">DIRECTORIO</span><h2>Clientes</h2><p>Consulta y administra la información de tus clientes.</p></div><button class="button button-primary" (click)="openNewClient()">+ Registrar cliente</button></div>
+        <div class="section-intro"><div><span class="eyebrow">DIRECTORIO</span><h2>Clientes</h2><p>Consulta y administra la información de tus clientes.</p></div>@if (isAdmin) { <button class="button button-primary" (click)="openNewClient()">+ Registrar cliente</button> } @else { <span class="count-pill">Solo lectura ({{ authUser.role }})</span> }</div>
         <div class="content-card list-card">
           <div class="list-toolbar"><span class="count-pill">{{ clients.length }} registros</span><label class="search-box"><span>⌕</span><input name="clientSearch" [(ngModel)]="clientSearch" placeholder="Buscar por nombre, teléfono o código"></label></div>
           @if (filteredClients.length) {
-            <div class="table-wrap"><table><thead><tr><th>CLIENTE</th><th>DIRECCIÓN</th><th>TELÉFONO</th><th>ACCIÓN</th></tr></thead><tbody>
+            <div class="table-wrap"><table><thead><tr><th>CLIENTE</th><th>DIRECCIÓN</th><th>TELÉFONO</th>@if (isAdmin) { <th>ACCIONES</th> }</tr></thead><tbody>
               @for (client of filteredClients; track client.codigo) {
-                <tr><td><span class="person-cell"><span class="mini-avatar">{{ client.nombre.slice(0, 1).toUpperCase() }}</span><span><strong>{{ client.nombre }}</strong><small>#{{ client.codigo }}</small></span></span></td><td>{{ client.direccion }}</td><td>{{ client.telefono }}</td><td><button class="icon-button" (click)="editClient(client)" aria-label="Editar cliente">✎</button></td></tr>
+                <tr><td><span class="person-cell"><span class="mini-avatar">{{ client.nombre.slice(0, 1).toUpperCase() }}</span><span><strong>{{ client.nombre }}</strong><small>#{{ client.codigo }}</small></span></span></td><td>{{ client.direccion }}</td><td>{{ client.telefono }}</td>@if (isAdmin) { <td class="action-cell"><button class="icon-button" (click)="editClient(client)" aria-label="Editar cliente">✎</button><button class="icon-button danger-action" (click)="deleteClient(client)" aria-label="Eliminar cliente">×</button></td> }</tr>
               }
             </tbody></table></div>
           } @else {
@@ -108,13 +152,13 @@
   @if (section === 'productos') {
     <section class="page-section">
       @if (productScreen === 'list') {
-        <div class="section-intro"><div><span class="eyebrow">CATÁLOGO</span><h2>Productos</h2><p>Consulta existencias, precios y detalles del catálogo.</p></div><button class="button button-primary" (click)="openNewProduct()">+ Registrar producto</button></div>
+        <div class="section-intro"><div><span class="eyebrow">CATÁLOGO</span><h2>Productos</h2><p>Consulta existencias, precios y detalles del catálogo.</p></div>@if (isAdmin) { <button class="button button-primary" (click)="openNewProduct()">+ Registrar producto</button> } @else { <span class="count-pill">Solo lectura ({{ authUser.role }})</span> }</div>
         <div class="content-card list-card">
           <div class="list-toolbar"><span class="count-pill">{{ products.length }} productos</span><label class="search-box"><span>⌕</span><input name="productSearch" [(ngModel)]="productSearch" placeholder="Buscar por nombre o descripción"></label></div>
           @if (filteredProducts.length) {
-            <div class="table-wrap"><table><thead><tr><th>PRODUCTO</th><th>PRECIO</th><th>EXISTENCIAS</th><th>ACCIONES</th></tr></thead><tbody>
+            <div class="table-wrap"><table><thead><tr><th>PRODUCTO</th><th>PRECIO</th><th>EXISTENCIAS</th>@if (isAdmin) { <th>ACCIONES</th> }</tr></thead><tbody>
               @for (product of filteredProducts; track product.codigo) {
-                <tr><td><span class="product-cell"><strong>{{ product.nombre }}</strong><small>{{ product.descripcion }}</small></span></td><td class="amount">{{ product.precio | currency:'USD':'symbol':'1.2-2' }}</td><td><span class="stock-pill" [class.stock-low]="product.stock < 5">{{ product.stock }} uds.</span></td><td class="action-cell"><button class="icon-button" (click)="editProduct(product)" aria-label="Editar producto">✎</button><button class="icon-button danger-action" (click)="deleteProduct(product)" aria-label="Eliminar producto">×</button></td></tr>
+                <tr><td><span class="product-cell"><strong>{{ product.nombre }}</strong><small>{{ product.descripcion }}</small></span></td><td class="amount">{{ product.precio | currency:'USD':'symbol':'1.2-2' }}</td><td><span class="stock-pill" [class.stock-low]="product.stock < 5">{{ product.stock }} uds.</span></td>@if (isAdmin) { <td class="action-cell"><button class="icon-button" (click)="editProduct(product)" aria-label="Editar producto">✎</button><button class="icon-button danger-action" (click)="deleteProduct(product)" aria-label="Eliminar producto">×</button></td> }</tr>
               }
             </tbody></table></div>
           } @else {
@@ -173,9 +217,9 @@
         <div class="content-card list-card">
           <div class="list-toolbar"><span class="count-pill">{{ invoices.length }} facturas</span></div>
           @if (invoices.length) {
-            <div class="table-wrap"><table><thead><tr><th>N.º FACTURA</th><th>CLIENTE</th><th>FECHA</th><th>PRODUCTOS</th><th>TOTAL</th><th>DETALLE</th></tr></thead><tbody>
+            <div class="table-wrap"><table><thead><tr><th>N.º FACTURA</th><th>CLIENTE</th><th>FECHA</th><th>PRODUCTOS</th><th>TOTAL</th><th>ACCIONES</th></tr></thead><tbody>
               @for (invoice of invoices; track invoice.codigo) {
-                <tr><td class="code-cell">#{{ invoice.codigo }}</td><td>{{ clientName(invoice.cod_cliente) }}</td><td>{{ invoice.fecha | date:'mediumDate' }}</td><td>{{ invoice.detalles_factura?.length ?? 0 }}</td><td class="amount">{{ invoice.total_a_pagar | currency:'USD':'symbol':'1.2-2' }}</td><td><button class="icon-button" (click)="viewInvoice(invoice.codigo)" aria-label="Consultar factura">→</button></td></tr>
+                <tr><td class="code-cell">#{{ invoice.codigo }}</td><td>{{ clientName(invoice.cod_cliente) }}</td><td>{{ invoice.fecha | date:'mediumDate' }}</td><td>{{ invoice.detalles_factura?.length ?? 0 }}</td><td class="amount">{{ invoice.total_a_pagar | currency:'USD':'symbol':'1.2-2' }}</td><td class="action-cell"><button class="icon-button" (click)="viewInvoice(invoice.codigo)" aria-label="Consultar factura">→</button>@if (isAdmin) { <button class="icon-button danger-action" (click)="deleteInvoice(invoice)" aria-label="Eliminar factura">×</button> }</td></tr>
               }
             </tbody></table></div>
           } @else {
@@ -188,3 +232,4 @@
 
   <footer class="page-footer"><span>Servicio de facturación</span><span>Clientes · Productos · Facturas</span></footer>
 </main>
+}

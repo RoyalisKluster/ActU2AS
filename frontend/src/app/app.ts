@@ -2,8 +2,9 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { Component, HostListener, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Factura, Cliente, ClienteInput, DetalleFactura, Producto, ProductoInput } from './models';
+import { AuthUser, Factura, Cliente, ClienteInput, DetalleFactura, Producto, ProductoInput } from './models';
 import { ApiService } from './services/api.service';
+import { AuthService } from './services/auth.service';
 
 type Section = 'inicio' | 'clientes' | 'productos' | 'facturas';
 type ListOrForm = 'list' | 'form';
@@ -36,6 +37,10 @@ interface ServiceActionOption {
   templateUrl: './app.html',
 })
 export class App implements OnInit {
+  protected authUser: AuthUser | null = null;
+  protected loginUsername = '';
+  protected loginPassword = '';
+  protected loginLoading = false;
   protected section: Section = 'inicio';
   protected clientScreen: ListOrForm = 'list';
   protected productScreen: ListOrForm = 'list';
@@ -71,12 +76,62 @@ export class App implements OnInit {
     { label: 'Crear factura', description: 'Seleccionar cliente y agregar productos', action: 'new-invoice' },
   ];
 
-  constructor(private readonly api: ApiService) {}
+  constructor(
+    private readonly api: ApiService,
+    private readonly auth: AuthService,
+  ) {}
 
   ngOnInit(): void {
+    this.authUser = this.auth.getUser();
+    if (this.auth.isAuthenticated()) {
+      this.loadAllData();
+    }
+  }
+
+  protected login(): void {
+    const username = this.loginUsername.trim();
+    const password = this.loginPassword;
+    if (!username || !password) {
+      this.showNotice('Ingresa tu usuario y contraseña.', 'error');
+      return;
+    }
+    this.loginLoading = true;
+    this.notice = null;
+    this.auth.login(username, password).subscribe({
+      next: (res) => {
+        this.loginLoading = false;
+        this.loginPassword = '';
+        this.authUser = res.user;
+        this.section = 'inicio';
+        this.showNotice(`Sesión iniciada como ${res.user.username} (${res.user.role}).`, 'success');
+        this.loadAllData();
+      },
+      error: (error: unknown) => {
+        this.loginLoading = false;
+        this.showNotice(this.getErrorMessage(error), 'error');
+      },
+    });
+  }
+
+  protected logout(reason?: string): void {
+    this.auth.logout();
+    this.authUser = null;
+    this.clients = [];
+    this.products = [];
+    this.invoices = [];
+    this.selectedInvoice = null;
+    this.section = 'inicio';
+    this.showNotice(reason ?? 'Sesión cerrada correctamente.', reason ? 'error' : 'success');
+  }
+
+  private loadAllData(): void {
     this.loadClients();
     this.loadProducts();
     this.loadInvoices();
+  }
+
+  protected get isAdmin(): boolean {
+    return this.authUser?.role === 'ADMINISTRADOR';
   }
 
   protected get filteredClients(): Cliente[] {
@@ -102,9 +157,12 @@ export class App implements OnInit {
   protected get filteredServiceActions(): ServiceActionOption[] {
     const query = this.searchQuery.trim().toLocaleLowerCase();
     if (!query) return [];
-    return this.serviceActions.filter((option) =>
-      `${option.label} ${option.description}`.toLocaleLowerCase().includes(query),
-    );
+    return this.serviceActions.filter((option) => {
+      if (!this.isAdmin && (option.action === 'new-client' || option.action === 'new-product')) {
+        return false;
+      }
+      return `${option.label} ${option.description}`.toLocaleLowerCase().includes(query);
+    });
   }
 
   protected get invoiceSubtotal(): number {
@@ -166,6 +224,10 @@ export class App implements OnInit {
   }
 
   protected openNewClient(): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede registrar clientes.', 'error');
+      return;
+    }
     this.navigate('clientes');
     this.clientScreen = 'form';
   }
@@ -178,6 +240,14 @@ export class App implements OnInit {
     };
     if (!payload.nombre || !payload.direccion || !payload.telefono) {
       this.showNotice('Completa todos los campos del cliente.', 'error');
+      return;
+    }
+    if (/[<>]/.test(`${payload.nombre}${payload.direccion}${payload.telefono}`)) {
+      this.showNotice('Los campos del cliente no admiten etiquetas HTML.', 'error');
+      return;
+    }
+    if (!/^[0-9+\-\s()]{7,20}$/.test(payload.telefono)) {
+      this.showNotice('Ingresa un teléfono válido (7 a 20 caracteres numéricos).', 'error');
       return;
     }
 
@@ -196,6 +266,10 @@ export class App implements OnInit {
   }
 
   protected editClient(client: Cliente): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede editar clientes.', 'error');
+      return;
+    }
     this.section = 'clientes';
     this.clientScreen = 'form';
     this.notice = null;
@@ -207,6 +281,21 @@ export class App implements OnInit {
     };
   }
 
+  protected deleteClient(client: Cliente): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede eliminar clientes.', 'error');
+      return;
+    }
+    if (!window.confirm(`¿Eliminar al cliente "${client.nombre}"?`)) return;
+    this.api.deleteClient(client.codigo).subscribe({
+      next: () => {
+        this.showNotice('Cliente eliminado.', 'success');
+        this.loadClients();
+      },
+      error: (error: unknown) => this.showNotice(this.getErrorMessage(error), 'error'),
+    });
+  }
+
   protected cancelClientEdit(): void {
     this.editingClientCode = null;
     this.clientDraft = this.emptyClient();
@@ -214,6 +303,10 @@ export class App implements OnInit {
   }
 
   protected openNewProduct(): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede registrar productos.', 'error');
+      return;
+    }
     this.navigate('productos');
     this.productScreen = 'form';
   }
@@ -225,8 +318,12 @@ export class App implements OnInit {
       precio: Number(this.productDraft.precio),
       stock: Number(this.productDraft.stock),
     };
-    if (!payload.nombre || !payload.descripcion || payload.nombre.length > 20) {
-      this.showNotice('Ingresa un nombre (máximo 20 caracteres) y una descripción.', 'error');
+    if (!payload.nombre || !payload.descripcion || payload.nombre.length < 2 || payload.nombre.length > 20) {
+      this.showNotice('Ingresa un nombre (2 a 20 caracteres) y una descripción válida.', 'error');
+      return;
+    }
+    if (/[<>]/.test(`${payload.nombre}${payload.descripcion}`)) {
+      this.showNotice('Los campos del producto no admiten etiquetas HTML.', 'error');
       return;
     }
     if (!Number.isFinite(payload.precio) || payload.precio < 0 ||
@@ -250,6 +347,10 @@ export class App implements OnInit {
   }
 
   protected editProduct(product: Producto): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede editar productos.', 'error');
+      return;
+    }
     this.section = 'productos';
     this.productScreen = 'form';
     this.notice = null;
@@ -263,6 +364,10 @@ export class App implements OnInit {
   }
 
   protected deleteProduct(product: Producto): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede eliminar productos.', 'error');
+      return;
+    }
     if (!window.confirm(`¿Eliminar el producto "${product.nombre}"?`)) return;
     this.api.deleteProduct(product.codigo).subscribe({
       next: () => {
@@ -369,6 +474,25 @@ export class App implements OnInit {
     });
   }
 
+  protected deleteInvoice(invoice: Factura): void {
+    if (!this.isAdmin) {
+      this.showNotice('Solo el rol ADMINISTRADOR puede eliminar facturas.', 'error');
+      return;
+    }
+    if (!window.confirm(`¿Eliminar la factura #${invoice.codigo}?`)) return;
+    this.api.deleteInvoice(invoice.codigo).subscribe({
+      next: () => {
+        this.showNotice('Factura eliminada.', 'success');
+        if (this.selectedInvoice?.codigo === invoice.codigo) {
+          this.selectedInvoice = null;
+          this.invoiceScreen = 'list';
+        }
+        this.loadInvoices();
+      },
+      error: (error: unknown) => this.showNotice(this.getErrorMessage(error), 'error'),
+    });
+  }
+
   protected clientName(code: number): string {
     return this.clients.find((client) => client.codigo === code)?.nombre ?? `Cliente #${code}`;
   }
@@ -434,6 +558,9 @@ export class App implements OnInit {
 
   private getErrorMessage(error: unknown): string {
     if (error instanceof HttpErrorResponse) {
+      if (error.status === 401 && this.authUser) {
+        this.authUser = null;
+      }
       const body = error.error as { mensaje?: unknown; message?: unknown; detail?: unknown } | string | null;
       if (typeof body === 'string' && body.trim()) return body;
       if (body && typeof body === 'object') {
